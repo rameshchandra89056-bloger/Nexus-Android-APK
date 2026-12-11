@@ -15,7 +15,7 @@ import java.io.ByteArrayOutputStream
 import kotlin.math.min
 
 /**
- * Custom WebView that explicitly declares image MIME support to Android Gboard / Samsung Keyboard.
+ * Custom WebView that explicitly declares image/* MIME support to Android Gboard / Samsung Keyboard.
  * Permanently eliminates "This app does not support images here" and pipes stickers/GIFs/clipboard
  * photos straight into Nexus JS (`window.__nxReceiveNativeImage`).
  */
