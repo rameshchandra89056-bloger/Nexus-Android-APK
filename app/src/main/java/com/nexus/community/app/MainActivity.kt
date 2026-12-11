@@ -419,7 +419,16 @@ class MainActivity : AppCompatActivity() {
         fun isNativeApp(): Boolean = true
 
         @JavascriptInterface
-        fun getAppVersion(): String = "1.5.7"
+        fun getAppVersion(): String = "1.5.8"
+
+        @JavascriptInterface
+        fun saveSupabaseToken(token: String) {
+            val cleanTok = token.trim()
+            val ed = getSharedPreferences(CallMonitorService.PREFS_NAME, MODE_PRIVATE).edit()
+            if (cleanTok.isNotEmpty()) ed.putString(CallMonitorService.KEY_SB_TOKEN, cleanTok)
+            else ed.remove(CallMonitorService.KEY_SB_TOKEN)
+            ed.apply()
+        }
 
         @JavascriptInterface
         fun registerUser(username: String) {

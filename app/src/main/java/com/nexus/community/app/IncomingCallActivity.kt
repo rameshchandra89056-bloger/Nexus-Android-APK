@@ -303,6 +303,28 @@ class IncomingCallActivity : AppCompatActivity() {
                     conn.disconnect()
                 } catch (_: Exception) {
                 }
+                // Also sync Decline to Supabase nexus_calls_sb when Firebase is in 429 failover!
+                try {
+                    val sbJwt = getSharedPreferences(CallMonitorService.PREFS_NAME, MODE_PRIVATE).getString(CallMonitorService.KEY_SB_TOKEN, "") ?: ""
+                    if (sbJwt.isNotBlank()) {
+                        val encId = java.net.URLEncoder.encode(callDocId, "UTF-8")
+                        val sbUrl = URL("https://fegmtyoxijvktoxtealo.supabase.co/rest/v1/nexus_calls_sb?id=eq.$encId")
+                        val c2 = (sbUrl.openConnection() as HttpURLConnection).apply {
+                            requestMethod = "PATCH"
+                            connectTimeout = 5000
+                            readTimeout = 5000
+                            doOutput = true
+                            setRequestProperty("apikey", "sb_publishable_jpH6tVu1sCNSwLmgvRTxrw_w8xq5thV")
+                            setRequestProperty("Authorization", "Bearer $sbJwt")
+                            setRequestProperty("Content-Type", "application/json")
+                        }
+                        val sbBody = JSONObject().put("status", "declined").put("updated_at", System.currentTimeMillis())
+                        OutputStreamWriter(c2.outputStream).use { it.write(sbBody.toString()) }
+                        c2.responseCode
+                        c2.disconnect()
+                    }
+                } catch (_: Exception) {
+                }
             }.start()
         }
         finish()

@@ -24,7 +24,7 @@ import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 
 /**
- * Quota-Safe Background Incoming Call Monitor (v1.5.7)
+ * Quota-Safe Background Incoming Call Monitor (v1.5.8)
  * - Uses 1 single lightweight document GET (`nexus_ring_inbox/{username}`) instead of heavy 8-doc runQuery!
  * - Screen-aware adaptive interval (12s when awake, 32s when screen off) -> ~97% fewer Firestore reads!
  * - Built-in HTTP 429 Circuit Breaker (backs off 15 minutes automatically if quota limit is ever reached).
@@ -38,6 +38,7 @@ class CallMonitorService : Service() {
         const val NOTIF_CALL_ID = 2002
         const val PREFS_NAME = "nexus_native_prefs"
         const val KEY_USERNAME = "active_username"
+        const val KEY_SB_TOKEN = "sb_access_token"
         const val FIRESTORE_BASE = "https://firestore.googleapis.com/v1/projects/nexus-community-bf99c/databases/(default)/documents"
 
         @Volatile
@@ -65,7 +66,7 @@ class CallMonitorService : Service() {
         }
 
         fun stopAll(ctx: Context) {
-            ctx.getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit().remove(KEY_USERNAME).apply()
+            ctx.getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit().remove(KEY_USERNAME).remove(KEY_SB_TOKEN).apply()
             cancelIncomingNotification(ctx)
             try {
                 ctx.stopService(Intent(ctx, CallMonitorService::class.java))
@@ -304,6 +305,8 @@ class CallMonitorService : Service() {
             val c = (sbUrl.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 setRequestProperty("apikey", "sb_publishable_jpH6tVu1sCNSwLmgvRTxrw_w8xq5thV")
+                val sbJwt = getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getString(KEY_SB_TOKEN, "") ?: ""
+                if (sbJwt.isNotBlank()) setRequestProperty("Authorization", "Bearer $sbJwt")
                 connectTimeout = 6000
                 readTimeout = 6000
             }
