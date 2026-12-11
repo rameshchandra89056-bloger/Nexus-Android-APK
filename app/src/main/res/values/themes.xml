@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.NexusOfficial" parent="Theme.AppCompat.Light.NoActionBar">
+        <item name="android:windowBackground">@color/nexus_splash_bg</item>
+        <item name="android:statusBarColor">@color/nexus_white</item>
+        <item name="android:navigationBarColor">@color/nexus_white</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+
+    <style name="Theme.NexusCall" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">@color/nexus_dark</item>
+        <item name="android:statusBarColor">@color/nexus_dark</item>
+        <item name="android:navigationBarColor">@color/nexus_dark</item>
+    </style>
+</resources>

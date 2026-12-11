@@ -1,0 +1,388 @@
+package com.nexus.community.app
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.DownloadManager
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Environment
+import android.provider.MediaStore
+import android.util.Base64
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
+import android.webkit.URLUtil
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import java.io.File
+import java.io.FileOutputStream
+
+class MainActivity : AppCompatActivity() {
+
+    companion object {
+        const val HOME_URL = "https://nexus-community01.vercel.app"
+
+        @Volatile
+        var isForeground: Boolean = false
+    }
+
+    private lateinit var webView: NexusRichWebView
+    private var filePathCallback: ValueCallback<Array<Uri>>? = null
+    private var pendingWebRtcPermission: PermissionRequest? = null
+
+    private val fileChooserLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val cb = filePathCallback
+        filePathCallback = null
+        if (cb == null) return@registerForActivityResult
+
+        if (result.resultCode != Activity.RESULT_OK || result.data == null) {
+            cb.onReceiveValue(null)
+            return@registerForActivityResult
+        }
+
+        val data = result.data!!
+        val uris = mutableListOf<Uri>()
+        val clip = data.clipData
+        if (clip != null && clip.itemCount > 0) {
+            for (i in 0 until clip.itemCount) {
+                clip.getItemAt(i)?.uri?.let { uris.add(it) }
+            }
+        } else {
+            data.data?.let { uris.add(it) }
+        }
+        cb.onReceiveValue(if (uris.isEmpty()) null else uris.toTypedArray())
+    }
+
+    private val runtimePermsLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { _ ->
+        val req = pendingWebRtcPermission
+        pendingWebRtcPermission = null
+        if (req != null) {
+            try {
+                req.grant(req.resources)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        val container = FrameLayout(this).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+
+        webView = NexusRichWebView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        }
+        container.addView(webView)
+        setContentView(container)
+
+        configureWebView()
+        requestStartupPermissions()
+        setupHardwareBackNavigation()
+
+        val initialUrl = extractTargetUrl(intent) ?: HOME_URL
+        webView.loadUrl(initialUrl)
+    }
+
+    private fun extractTargetUrl(intent: Intent?): String? {
+        if (intent == null) return null
+        val extraUrl = intent.getStringExtra("openUrl")
+        if (!extraUrl.isNullOrBlank() && extraUrl.startsWith("https://")) return extraUrl
+        val dataUri = intent.dataString
+        if (!dataUri.isNullOrBlank() && dataUri.startsWith("https://nexus-community01.vercel.app")) return dataUri
+        return null
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val url = extractTargetUrl(intent)
+        if (!url.isNullOrBlank()) {
+            webView.loadUrl(url)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        isForeground = true
+        webView.onResume()
+    }
+
+    override fun onPause() {
+        isForeground = false
+        webView.onPause()
+        super.onPause()
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun configureWebView() {
+        val s = webView.settings
+        s.javaScriptEnabled = true
+        s.domStorageEnabled = true
+        s.databaseEnabled = true
+        s.allowFileAccess = true
+        s.allowContentAccess = true
+        s.mediaPlaybackRequiresUserGesture = false
+        s.useWideViewPort = true
+        s.loadWithOverviewMode = true
+        s.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+        s.cacheMode = WebSettings.LOAD_DEFAULT
+        // Clean User-Agent so Google Sign-In & WebRTC work smoothly without WebView blocks
+        s.userAgentString = s.userAgentString.replace("; wv", "")
+
+        CookieManager.getInstance().apply {
+            setAcceptCookie(true)
+            setAcceptThirdPartyCookies(webView, true)
+        }
+
+        webView.addJavascriptInterface(NexusAndroidBridge(), "NexusAndroid")
+
+        webView.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                val uri = request?.url ?: return false
+                val host = (uri.host ?: "").lowercase()
+                val inAppHosts = listOf(
+                    "nexus-community01.vercel.app",
+                    "challengers-live.github.io",
+                    "supabase.co",
+                    "accounts.google.com",
+                    "firebaseapp.com",
+                    "googleapis.com"
+                )
+                if (uri.scheme == "https" && inAppHosts.any { host == it || host.endsWith(".$it") }) {
+                    return false
+                }
+                if (uri.scheme == "tel" || uri.scheme == "mailto" || uri.scheme == "whatsapp" || uri.scheme == "https" || uri.scheme == "http") {
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, uri))
+                        return true
+                    } catch (_: Exception) {
+                    }
+                }
+                return false
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                webView.evaluateJavascript("window.__nxSyncNativeAndroidUser && window.__nxSyncNativeAndroidUser();", null)
+            }
+        }
+
+        webView.webChromeClient = object : WebChromeClient() {
+            override fun onShowFileChooser(
+                wv: WebView?,
+                filePathCb: ValueCallback<Array<Uri>>?,
+                params: FileChooserParams?
+            ): Boolean {
+                filePathCallback?.onReceiveValue(null)
+                filePathCallback = filePathCb
+
+                val acceptTypes = params?.acceptTypes?.filter { it.isNotBlank() } ?: emptyList()
+                val mime = if (acceptTypes.size == 1) acceptTypes[0] else "*/*"
+
+                val pickIntent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = mime
+                    if (acceptTypes.size > 1) {
+                        putExtra(Intent.EXTRA_MIME_TYPES, acceptTypes.toTypedArray())
+                    }
+                    if (params?.mode == FileChooserParams.MODE_OPEN_MULTIPLE) {
+                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                    }
+                }
+
+                return try {
+                    fileChooserLauncher.launch(Intent.createChooser(pickIntent, "Select Media for Nexus"))
+                    true
+                } catch (_: Exception) {
+                    filePathCallback = null
+                    false
+                }
+            }
+
+            override fun onPermissionRequest(request: PermissionRequest?) {
+                if (request == null) return
+                runOnUiThread {
+                    val needed = mutableListOf<String>()
+                    if (request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE) &&
+                        ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        needed.add(Manifest.permission.RECORD_AUDIO)
+                    }
+                    if (request.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE) &&
+                        ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        needed.add(Manifest.permission.CAMERA)
+                    }
+
+                    if (needed.isEmpty()) {
+                        try {
+                            request.grant(request.resources)
+                        } catch (_: Exception) {
+                        }
+                    } else {
+                        pendingWebRtcPermission = request
+                        runtimePermsLauncher.launch(needed.toTypedArray())
+                    }
+                }
+            }
+        }
+
+        webView.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
+            if (url.startsWith("data:", ignoreCase = true)) {
+                saveDataUrlToDownloads(url, "Nexus_Official_${System.currentTimeMillis()}.jpg")
+                return@setDownloadListener
+            }
+            if (url.startsWith("http://") || url.startsWith("https://")) {
+                try {
+                    val fileName = URLUtil.guessFileName(url, contentDisposition, mimetype)
+                    val req = DownloadManager.Request(Uri.parse(url)).apply {
+                        setMimeType(mimetype)
+                        addRequestHeader("User-Agent", userAgent)
+                        setTitle(fileName)
+                        setDescription("Downloading from Nexus Official")
+                        setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                        setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+                    }
+                    val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                    dm.enqueue(req)
+                    Toast.makeText(this, "⬇️ Downloading $fileName...", Toast.LENGTH_SHORT).show()
+                } catch (_: Exception) {
+                    Toast.makeText(this, "⚠️ Could not start download", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    private fun setupHardwareBackNavigation() {
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                webView.evaluateJavascript(
+                    "(function(){ return window.__nxHandleNativeBack ? window.__nxHandleNativeBack() : 'fallback'; })()"
+                ) { raw ->
+                    val res = (raw ?: "").trim().trim('"')
+                    when (res) {
+                        "handled", "warn" -> { /* Handled cleanly inside Nexus 1-Step Back Router! */ }
+                        "exit" -> finish()
+                        else -> {
+                            if (webView.canGoBack()) webView.goBack()
+                            else finish()
+                        }
+                    }
+                }
+            }
+        })
+    }
+
+    private fun requestStartupPermissions() {
+        val perms = mutableListOf<String>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            perms.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        if (perms.isNotEmpty()) {
+            runtimePermsLauncher.launch(perms.toTypedArray())
+        }
+    }
+
+    private fun saveDataUrlToDownloads(dataUrl: String, fileName: String) {
+        Thread {
+            try {
+                val commaIdx = dataUrl.indexOf(',')
+                if (commaIdx < 0) return@Thread
+                val meta = dataUrl.substring(5, commaIdx)
+                val mime = meta.substringBefore(";").ifBlank { "image/jpeg" }
+                val bytes = Base64.decode(dataUrl.substring(commaIdx + 1), Base64.DEFAULT)
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val values = ContentValues().apply {
+                        put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                        put(MediaStore.Downloads.MIME_TYPE, mime)
+                        put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                    }
+                    val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    if (uri != null) {
+                        contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                    }
+                } else {
+                    val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                    if (!dir.exists()) dir.mkdirs()
+                    FileOutputStream(File(dir, fileName)).use { it.write(bytes) }
+                }
+                runOnUiThread {
+                    Toast.makeText(this, "⬇️ Saved to Downloads: $fileName", Toast.LENGTH_SHORT).show()
+                }
+            } catch (_: Exception) {
+                runOnUiThread {
+                    Toast.makeText(this, "⚠️ Could not save file", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }.start()
+    }
+
+    inner class NexusAndroidBridge {
+        @JavascriptInterface
+        fun isNativeApp(): Boolean = true
+
+        @JavascriptInterface
+        fun registerUser(username: String) {
+            val clean = username.trim().lowercase()
+            if (clean.isNotEmpty() && clean != "member") {
+                CallMonitorService.startForUser(applicationContext, clean)
+            }
+        }
+
+        @JavascriptInterface
+        fun logoutUser() {
+            CallMonitorService.stopAll(applicationContext)
+        }
+
+        @JavascriptInterface
+        fun stopIncomingCall() {
+            CallMonitorService.cancelIncomingNotification(applicationContext)
+            IncomingCallActivity.currentInstance?.let { act ->
+                act.runOnUiThread { act.finish() }
+            }
+        }
+
+        @JavascriptInterface
+        fun saveDataUrl(dataUrl: String, fileName: String) {
+            saveDataUrlToDownloads(dataUrl, fileName.ifBlank { "Nexus_Official_${System.currentTimeMillis()}.jpg" })
+        }
+    }
+
+    override fun onDestroy() {
+        webView.destroy()
+        super.onDestroy()
+    }
+}

@@ -1,0 +1,61 @@
+name: Build Official Nexus Android APK (v140)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Android Project
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Prepare Release Keystore
+        run: |
+          if [ ! -f app/nexus-release.jks ]; then
+            keytool -genkeypair -v               -keystore app/nexus-release.jks               -alias "${NEXUS_KEY_ALIAS:-nexuskey}"               -keyalg RSA -keysize 2048 -validity 10000               -storepass "${NEXUS_KS_PASS:-NexusOfficial2026}"               -keypass "${NEXUS_KEY_PASS:-NexusOfficial2026}"               -dname "CN=Nexus Official, OU=Student Community, O=Nexus, L=Mahoba, S=UP, C=IN"
+          fi
+
+      - name: Compile & Sign Official Release APK
+        run: gradle assembleRelease --no-daemon
+
+      - name: Rename Final APK
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk Nexus-Official-v140.apk
+          ls -lh Nexus-Official-v140.apk
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nexus-Official-v140-APK
+          path: Nexus-Official-v140.apk
+          retention-days: 30
+
+      - name: Publish Direct Download Release (v140)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v140
+          name: Nexus Official Android APK (v140)
+          body: |
+            Official Nexus Community Native Android APK (v140):
+            - Unlocks Android Gboard Direct Stickers, GIFs, Emoji Kitchen & Clipboard Images (Zero "not supported" error!)
+            - Full-Screen Lock-Screen Incoming Call Wake-Up + Native Ringtone & Vibration
+            - Smooth 1-Step Hardware Back Navigation + Native WebRTC Voice & Video Calls
+          files: Nexus-Official-v140.apk
