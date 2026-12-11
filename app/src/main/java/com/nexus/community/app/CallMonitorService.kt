@@ -301,7 +301,7 @@ class CallMonitorService : Service() {
     private fun pollSupabaseCallsSafely(username: String) {
         try {
             val safeU = URLEncoder.encode(username.lowercase().trim(), "UTF-8")
-            val sbUrl = URL("https://fegmtyoxijvktoxtealo.supabase.co/rest/v1/nexus_calls_sb?receiver=eq.$safeU&status=eq.ringing&order=updated_at.desc&limit=1")
+            val sbUrl = URL("https://nexus-community01.vercel.app/sb/rest/v1/nexus_calls_sb?receiver=eq.$safeU&status=eq.ringing&order=updated_at.desc&limit=1")
             val c = (sbUrl.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 setRequestProperty("apikey", "sb_publishable_jpH6tVu1sCNSwLmgvRTxrw_w8xq5thV")

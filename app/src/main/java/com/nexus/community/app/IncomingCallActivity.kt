@@ -308,7 +308,7 @@ class IncomingCallActivity : AppCompatActivity() {
                     val sbJwt = getSharedPreferences(CallMonitorService.PREFS_NAME, MODE_PRIVATE).getString(CallMonitorService.KEY_SB_TOKEN, "") ?: ""
                     if (sbJwt.isNotBlank()) {
                         val encId = java.net.URLEncoder.encode(callDocId, "UTF-8")
-                        val sbUrl = URL("https://fegmtyoxijvktoxtealo.supabase.co/rest/v1/nexus_calls_sb?id=eq.$encId")
+                        val sbUrl = URL("https://nexus-community01.vercel.app/sb/rest/v1/nexus_calls_sb?id=eq.$encId")
                         val c2 = (sbUrl.openConnection() as HttpURLConnection).apply {
                             requestMethod = "PATCH"
                             connectTimeout = 5000
