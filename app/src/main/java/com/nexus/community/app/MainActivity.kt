@@ -405,7 +405,7 @@ class MainActivity : AppCompatActivity() {
         fun isNativeApp(): Boolean = true
 
         @JavascriptInterface
-        fun getAppVersion(): String = "1.5.4"
+        fun getAppVersion(): String = "1.5.5"
 
         @JavascriptInterface
         fun registerUser(username: String) {

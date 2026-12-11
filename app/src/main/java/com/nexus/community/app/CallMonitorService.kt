@@ -8,18 +8,27 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 
+/**
+ * Quota-Safe Background Incoming Call Monitor (v1.5.5)
+ * - Uses 1 single lightweight document GET (`nexus_ring_inbox/{username}`) instead of heavy 8-doc runQuery!
+ * - Screen-aware adaptive interval (12s when awake, 32s when screen off) -> ~97% fewer Firestore reads!
+ * - Built-in HTTP 429 Circuit Breaker (backs off 15 minutes automatically if quota limit is ever reached).
+ */
 class CallMonitorService : Service() {
 
     companion object {
@@ -33,6 +42,12 @@ class CallMonitorService : Service() {
 
         @Volatile
         var lastAlertedCallId: String = ""
+
+        @Volatile
+        var quotaPausedUntilMs: Long = 0L
+
+        @Volatile
+        var lastPollAtMs: Long = 0L
 
         fun startForUser(ctx: Context, username: String) {
             val clean = username.trim().lowercase()
@@ -91,79 +106,87 @@ class CallMonitorService : Service() {
         return START_STICKY
     }
 
+    private fun isNetworkConnected(): Boolean {
+        return try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val net = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(net) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    private fun isScreenInteractive(): Boolean {
+        return try {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            pm.isInteractive
+        } catch (_: Exception) {
+            true
+        }
+    }
+
     private fun startPollingLoop() {
         if (scheduler != null && !scheduler!!.isShutdown) return
         scheduler = Executors.newSingleThreadScheduledExecutor()
         scheduler?.scheduleWithFixedDelay({
             try {
-                pollFirestoreForIncomingCall()
+                pollRingInboxSafely()
             } catch (_: Exception) {
             }
-        }, 2, 4, TimeUnit.SECONDS)
+        }, 6, 12, TimeUnit.SECONDS)
     }
 
-    private fun pollFirestoreForIncomingCall() {
-        // When Nexus app is already visible in foreground, WebView's real-time SDK handles ringing at 0ms!
+    private fun pollRingInboxSafely() {
+        // 1. Skip when app is open in foreground (WebView SDK already listens in real time!)
         if (MainActivity.isForeground) return
+        val nowMs = System.currentTimeMillis()
+        // 2. Respect HTTP 429 quota backoff (15 min cooldown -> NEVER hammer Firestore!)
+        if (nowMs < quotaPausedUntilMs) return
+        // 3. Screen-off battery & quota saver: poll every 32s when screen is locked, 12s when awake
+        val minGapMs = if (isScreenInteractive()) 11000L else 32000L
+        if (nowMs - lastPollAtMs < minGapMs) return
+        // 4. Skip if offline
+        if (!isNetworkConnected()) return
 
         val username = getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getString(KEY_USERNAME, "") ?: ""
         if (username.isBlank()) return
+        lastPollAtMs = nowMs
 
-        val url = URL("$FIRESTORE_BASE:runQuery")
+        val safeU = URLEncoder.encode(username, "UTF-8")
+        val url = URL("$FIRESTORE_BASE/nexus_ring_inbox/$safeU")
         val conn = (url.openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
+            requestMethod = "GET"
             connectTimeout = 6000
             readTimeout = 6000
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json")
         }
 
-        val queryJson = JSONObject().put(
-            "structuredQuery",
-            JSONObject()
-                .put("from", JSONArray().put(JSONObject().put("collectionId", "nexus_calls")))
-                .put(
-                    "where",
-                    JSONObject().put(
-                        "fieldFilter",
-                        JSONObject()
-                            .put("field", JSONObject().put("fieldPath", "receiver"))
-                            .put("op", "EQUAL")
-                            .put("value", JSONObject().put("stringValue", username))
-                    )
-                )
-                .put("limit", 8)
-        )
-
         try {
-            OutputStreamWriter(conn.outputStream).use { it.write(queryJson.toString()) }
-            if (conn.responseCode !in 200..299) return
+            val code = conn.responseCode
+            if (code == 429 || code == 403) {
+                quotaPausedUntilMs = System.currentTimeMillis() + 15L * 60L * 1000L
+                return
+            }
+            if (code !in 200..299) return
             val respText = conn.inputStream.bufferedReader().use { it.readText() }
-            val arr = JSONArray(respText)
-            val nowMs = System.currentTimeMillis()
+            val doc = JSONObject(respText)
+            val fields = doc.optJSONObject("fields") ?: return
+            val status = fields.optJSONObject("status")?.optString("stringValue", "") ?: ""
+            val callDocId = fields.optJSONObject("callDocId")?.optString("stringValue", "") ?: ""
+            val updatedAtStr = fields.optJSONObject("updatedAt")?.optString("integerValue")
+                ?: fields.optJSONObject("createdAt")?.optString("integerValue")
+                ?: "0"
+            val updatedAt = updatedAtStr.toLongOrNull() ?: 0L
+            val ageMs = System.currentTimeMillis() - updatedAt
 
-            for (i in 0 until arr.length()) {
-                val doc = arr.optJSONObject(i)?.optJSONObject("document") ?: continue
-                val docName = doc.optString("name", "")
-                val callDocId = docName.substringAfterLast("/")
-                val fields = doc.optJSONObject("fields") ?: continue
-                val status = fields.optJSONObject("status")?.optString("stringValue", "") ?: ""
-                val updatedAtStr = fields.optJSONObject("updatedAt")?.optString("integerValue")
-                    ?: fields.optJSONObject("createdAt")?.optString("integerValue")
-                    ?: "0"
-                val updatedAt = updatedAtStr.toLongOrNull() ?: 0L
-                val ageMs = nowMs - updatedAt
+            if (status == "ringing" && ageMs in 0..42000L && callDocId.isNotEmpty() && callDocId != lastAlertedCallId) {
+                lastAlertedCallId = callDocId
+                val caller = fields.optJSONObject("caller")?.optString("stringValue", "Friend") ?: "Friend"
+                val callerName = fields.optJSONObject("callerName")?.optString("stringValue", caller) ?: caller
+                val mode = fields.optJSONObject("mode")?.optString("stringValue", "audio") ?: "audio"
 
-                if (status == "ringing" && ageMs in 0..34000L && callDocId.isNotEmpty() && callDocId != lastAlertedCallId) {
-                    lastAlertedCallId = callDocId
-                    val caller = fields.optJSONObject("caller")?.optString("stringValue", "Friend") ?: "Friend"
-                    val callerName = fields.optJSONObject("callerName")?.optString("stringValue", caller) ?: caller
-                    val mode = fields.optJSONObject("mode")?.optString("stringValue", "audio") ?: "audio"
-
-                    sendRingingAck(callDocId)
-                    launchFullScreenCallAlert(callDocId, caller, callerName, mode)
-                    break
-                }
+                sendRingingAck(callDocId)
+                launchFullScreenCallAlert(callDocId, caller, callerName, mode)
             }
         } finally {
             conn.disconnect()
