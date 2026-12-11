@@ -1,4 +1,4 @@
-name: Build Official Nexus Android APK (v140)
+name: Build Official Nexus Android APK (v144)
 
 on:
   workflow_dispatch:
@@ -38,24 +38,24 @@ jobs:
 
       - name: Rename Final APK
         run: |
-          cp app/build/outputs/apk/release/app-release.apk Nexus-Official-v140.apk
-          ls -lh Nexus-Official-v140.apk
+          cp app/build/outputs/apk/release/app-release.apk Nexus-Official-v144.apk
+          ls -lh Nexus-Official-v144.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Nexus-Official-v140-APK
-          path: Nexus-Official-v140.apk
+          name: Nexus-Official-v144-APK
+          path: Nexus-Official-v144.apk
           retention-days: 30
 
-      - name: Publish Direct Download Release (v140)
+      - name: Publish Direct Download Release (v144)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v140
-          name: Nexus Official Android APK (v140)
+          tag_name: v144
+          name: Nexus Official Android APK (v144)
           body: |
-            Official Nexus Community Native Android APK (v140):
+            Official Nexus Community Native Android APK (v144):
             - Unlocks Android Gboard Direct Stickers, GIFs, Emoji Kitchen & Clipboard Images (Zero "not supported" error!)
             - Full-Screen Lock-Screen Incoming Call Wake-Up + Native Ringtone & Vibration
             - Smooth 1-Step Hardware Back Navigation + Native WebRTC Voice & Video Calls
-          files: Nexus-Official-v140.apk
+          files: Nexus-Official-v144.apk

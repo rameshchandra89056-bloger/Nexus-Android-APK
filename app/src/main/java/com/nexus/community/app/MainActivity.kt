@@ -30,7 +30,12 @@ import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.browser.customtabs.CustomTabColorSchemeParams
+import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.content.ContextCompat
+import android.graphics.Color
 import java.io.File
 import java.io.FileOutputStream
 
@@ -109,6 +114,7 @@ class MainActivity : AppCompatActivity() {
         requestStartupPermissions()
         setupHardwareBackNavigation()
 
+        checkBiometricAppLockIfEnabled()
         val initialUrl = extractTargetUrl(intent) ?: HOME_URL
         webView.loadUrl(initialUrl)
     }
@@ -170,11 +176,24 @@ class MainActivity : AppCompatActivity() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val uri = request?.url ?: return false
                 val host = (uri.host ?: "").lowercase()
+                // Open Google OAuth inside sleek In-App Chrome Custom Tabs (never leaves to external Chrome!)
+                if (uri.scheme == "https" && (host == "accounts.google.com" || uri.toString().contains("/auth/v1/authorize"))) {
+                    try {
+                        val colorParams = CustomTabColorSchemeParams.Builder()
+                            .setToolbarColor(Color.parseColor("#10B981"))
+                            .build()
+                        val customTabs = CustomTabsIntent.Builder()
+                            .setDefaultColorSchemeParams(colorParams)
+                            .setShowTitle(true)
+                            .build()
+                        customTabs.launchUrl(this@MainActivity, uri)
+                        return true
+                    } catch (_: Exception) {}
+                }
                 val inAppHosts = listOf(
                     "nexus-community01.vercel.app",
                     "challengers-live.github.io",
                     "supabase.co",
-                    "accounts.google.com",
                     "firebaseapp.com",
                     "googleapis.com"
                 )
@@ -379,6 +398,42 @@ class MainActivity : AppCompatActivity() {
         fun saveDataUrl(dataUrl: String, fileName: String) {
             saveDataUrlToDownloads(dataUrl, fileName.ifBlank { "Nexus_Official_${System.currentTimeMillis()}.jpg" })
         }
+
+        @JavascriptInterface
+        fun setBiometricLock(enabled: Boolean) {
+            getSharedPreferences(CallMonitorService.PREFS_NAME, MODE_PRIVATE)
+                .edit().putBoolean("bio_lock_enabled", enabled).apply()
+        }
+
+        @JavascriptInterface
+        fun isBiometricLockEnabled(): Boolean {
+            return getSharedPreferences(CallMonitorService.PREFS_NAME, MODE_PRIVATE)
+                .getBoolean("bio_lock_enabled", false)
+        }
+    }
+
+    private fun checkBiometricAppLockIfEnabled() {
+        val enabled = getSharedPreferences(CallMonitorService.PREFS_NAME, MODE_PRIVATE)
+            .getBoolean("bio_lock_enabled", false)
+        if (!enabled) return
+        try {
+            val bm = BiometricManager.from(this)
+            val canAuth = bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+            if (canAuth != BiometricManager.BIOMETRIC_SUCCESS) return
+            val executor = ContextCompat.getMainExecutor(this)
+            val prompt = BiometricPrompt(this, executor, object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    super.onAuthenticationError(errorCode, errString)
+                    finish()
+                }
+            })
+            val info = BiometricPrompt.PromptInfo.Builder()
+                .setTitle("Unlock Nexus Official")
+                .setSubtitle("Verify your fingerprint, face, or device PIN")
+                .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+                .build()
+            prompt.authenticate(info)
+        } catch (_: Exception) {}
     }
 
     override fun onDestroy() {
