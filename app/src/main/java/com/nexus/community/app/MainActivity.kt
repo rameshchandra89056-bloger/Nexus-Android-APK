@@ -32,6 +32,9 @@ import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AppCompatDelegate
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewFeature
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.browser.customtabs.CustomTabColorSchemeParams
@@ -94,6 +97,7 @@ class MainActivity : AppCompatActivity() {
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
+        AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO)
         super.onCreate(savedInstanceState)
 
         val container = FrameLayout(this).apply {
@@ -168,6 +172,16 @@ class MainActivity : AppCompatActivity() {
         s.cacheMode = WebSettings.LOAD_DEFAULT
         // Clean User-Agent so Google Sign-In & WebRTC work smoothly without WebView blocks
         s.userAgentString = s.userAgentString.replace("; wv", "")
+        // Permanently block Android OS Dark Mode from force-darkening Nexus White Theme!
+        try {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+                WebSettingsCompat.setAlgorithmicDarkeningAllowed(s, false)
+            }
+            @Suppress("DEPRECATION")
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK)) {
+                WebSettingsCompat.setForceDark(s, WebSettingsCompat.FORCE_DARK_OFF)
+            }
+        } catch (_: Exception) {}
 
         CookieManager.getInstance().apply {
             setAcceptCookie(true)
@@ -405,7 +419,7 @@ class MainActivity : AppCompatActivity() {
         fun isNativeApp(): Boolean = true
 
         @JavascriptInterface
-        fun getAppVersion(): String = "1.5.5"
+        fun getAppVersion(): String = "1.5.6"
 
         @JavascriptInterface
         fun registerUser(username: String) {

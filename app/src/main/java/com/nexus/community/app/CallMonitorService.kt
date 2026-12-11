@@ -24,7 +24,7 @@ import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 
 /**
- * Quota-Safe Background Incoming Call Monitor (v1.5.5)
+ * Quota-Safe Background Incoming Call Monitor (v1.5.6)
  * - Uses 1 single lightweight document GET (`nexus_ring_inbox/{username}`) instead of heavy 8-doc runQuery!
  * - Screen-aware adaptive interval (12s when awake, 32s when screen off) -> ~97% fewer Firestore reads!
  * - Built-in HTTP 429 Circuit Breaker (backs off 15 minutes automatically if quota limit is ever reached).
