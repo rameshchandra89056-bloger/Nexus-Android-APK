@@ -24,7 +24,7 @@ import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 
 /**
- * Quota-Safe Background Incoming Call Monitor (v1.5.6)
+ * Quota-Safe Background Incoming Call Monitor (v1.5.7)
  * - Uses 1 single lightweight document GET (`nexus_ring_inbox/{username}`) instead of heavy 8-doc runQuery!
  * - Screen-aware adaptive interval (12s when awake, 32s when screen off) -> ~97% fewer Firestore reads!
  * - Built-in HTTP 429 Circuit Breaker (backs off 15 minutes automatically if quota limit is ever reached).
@@ -141,10 +141,18 @@ class CallMonitorService : Service() {
         // 1. Skip when app is open in foreground (WebView SDK already listens in real time!)
         if (MainActivity.isForeground) return
         val nowMs = System.currentTimeMillis()
-        // 2. Respect HTTP 429 quota backoff (15 min cooldown -> NEVER hammer Firestore!)
-        if (nowMs < quotaPausedUntilMs) return
+        // 2. If Firebase is in HTTP 429 cooldown, silently check Supabase nexus_calls_sb backup!
+        if (nowMs < quotaPausedUntilMs) {
+            val minGapSb = if (isScreenInteractive()) 18000L else 50000L
+            if (nowMs - lastPollAtMs < minGapSb || !isNetworkConnected()) return
+            val uSb = getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getString(KEY_USERNAME, "") ?: ""
+            if (uSb.isBlank()) return
+            lastPollAtMs = nowMs
+            pollSupabaseCallsSafely(uSb)
+            return
+        }
         // 3. Screen-off battery & quota saver: poll every 32s when screen is locked, 12s when awake
-        val minGapMs = if (isScreenInteractive()) 11000L else 32000L
+        val minGapMs = if (isScreenInteractive()) 15000L else 45000L
         if (nowMs - lastPollAtMs < minGapMs) return
         // 4. Skip if offline
         if (!isNetworkConnected()) return
@@ -286,6 +294,45 @@ class CallMonitorService : Service() {
             }
             nm.createNotificationChannel(callCh)
         }
+    }
+
+
+    private fun pollSupabaseCallsSafely(username: String) {
+        try {
+            val safeU = URLEncoder.encode(username.lowercase().trim(), "UTF-8")
+            val sbUrl = URL("https://fegmtyoxijvktoxtealo.supabase.co/rest/v1/nexus_calls_sb?receiver=eq.$safeU&status=eq.ringing&order=updated_at.desc&limit=1")
+            val c = (sbUrl.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                setRequestProperty("apikey", "sb_publishable_jpH6tVu1sCNSwLmgvRTxrw_w8xq5thV")
+                connectTimeout = 6000
+                readTimeout = 6000
+            }
+            try {
+                if (c.responseCode !in 200..299) return
+                val body = c.inputStream.bufferedReader().use { it.readText() }
+                val arr = org.json.JSONArray(body)
+                if (arr.length() == 0) return
+                val row = arr.getJSONObject(0)
+                val callDocId = row.optString("id", "")
+                val updatedAt = row.optLong("updated_at", 0L)
+                val ageMs = System.currentTimeMillis() - updatedAt
+                if (callDocId.isNotEmpty() && ageMs in 0..42000L && callDocId != lastAlertedCallId) {
+                    lastAlertedCallId = callDocId
+                    val payload = row.optJSONObject("payload")
+                    val caller = row.optString("caller", "Friend")
+                    val callerName = payload?.optString("callerName", caller) ?: caller
+                    val mode = payload?.optString("mode", "audio") ?: "audio"
+                    val openIntent = Intent(this, IncomingCallActivity::class.java).apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                        putExtra("callDocId", callDocId)
+                        putExtra("caller", caller)
+                        putExtra("callerName", callerName)
+                        putExtra("mode", mode)
+                    }
+                    try { startActivity(openIntent) } catch (_: Exception) {}
+                }
+            } finally { c.disconnect() }
+        } catch (_: Exception) {}
     }
 
     override fun onDestroy() {
