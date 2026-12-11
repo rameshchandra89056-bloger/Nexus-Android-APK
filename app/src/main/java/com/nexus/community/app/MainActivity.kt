@@ -21,6 +21,8 @@ import android.webkit.PermissionRequest
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -95,6 +97,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
 
         val container = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#F8FAFC"))
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -102,6 +105,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         webView = NexusRichWebView(this).apply {
+            setBackgroundColor(Color.parseColor("#F8FAFC"))
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
@@ -213,6 +217,33 @@ class MainActivity : AppCompatActivity() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 webView.evaluateJavascript("window.__nxSyncNativeAndroidUser && window.__nxSyncNativeAndroidUser();", null)
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?
+            ) {
+                super.onReceivedError(view, request, error)
+                if (request?.isForMainFrame == true) {
+                    val offlineHtml = "<!DOCTYPE html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'></head><body style='margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f8fafc;color:#0f172a;font-family:system-ui,sans-serif;text-align:center;padding:24px;'><div><div style='font-size:40px;margin-bottom:8px;'>📡</div><h2 style='margin:0 0 6px;'>Reconnecting to Nexus...</h2><p style='color:#475569;font-size:14px;margin:0 0 18px;'>Network slow ya offline hai — button dabate hi wapas load ho jayega.</p><button onclick=\"location.href='$HOME_URL'\" style='padding:12px 24px;border-radius:12px;background:#10b981;color:#020617;border:none;font-weight:900;font-size:14px;'>Retry Nexus</button></div></body></html>"
+                    view?.loadDataWithBaseURL(HOME_URL, offlineHtml, "text/html", "UTF-8", null)
+                }
+            }
+
+            override fun onRenderProcessGone(
+                view: WebView?,
+                detail: RenderProcessGoneDetail?
+            ): Boolean {
+                // Permanently prevents Android WebView Black Screen on low-RAM renderer crash!
+                runOnUiThread {
+                    try {
+                        recreate()
+                    } catch (_: Exception) {
+                        webView.loadUrl(HOME_URL)
+                    }
+                }
+                return true
             }
         }
 
@@ -372,6 +403,9 @@ class MainActivity : AppCompatActivity() {
     inner class NexusAndroidBridge {
         @JavascriptInterface
         fun isNativeApp(): Boolean = true
+
+        @JavascriptInterface
+        fun getAppVersion(): String = "1.5.4"
 
         @JavascriptInterface
         fun registerUser(username: String) {
