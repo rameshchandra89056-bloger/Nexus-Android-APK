@@ -438,7 +438,7 @@ class MainActivity : AppCompatActivity() {
         fun isNativeApp(): Boolean = true
 
         @JavascriptInterface
-        fun getAppVersion(): String = "1.6.0"
+        fun getAppVersion(): String = "1.6.1"
 
         @JavascriptInterface
         fun setMediaActive(active: Boolean) {
@@ -448,6 +448,13 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun setBatteryEcoMode(ecoEnabled: Boolean) {
             CallMonitorService.setBatteryEco(applicationContext, ecoEnabled)
+        }
+
+        @JavascriptInterface
+        fun clearHttpCacheOnly() {
+            runOnUiThread {
+                try { webView.clearCache(false) } catch (_: Exception) {}
+            }
         }
 
         @JavascriptInterface
