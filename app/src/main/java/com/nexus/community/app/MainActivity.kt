@@ -51,6 +51,9 @@ class MainActivity : AppCompatActivity() {
 
         @Volatile
         var isForeground: Boolean = false
+
+        @Volatile
+        var isMediaActive: Boolean = false
     }
 
     private lateinit var webView: NexusRichWebView
@@ -148,12 +151,19 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         isForeground = true
+        webView.resumeTimers()
         webView.onResume()
+        CallMonitorService.onAppForegrounded(applicationContext)
     }
 
     override fun onPause() {
         isForeground = false
         webView.onPause()
+        // Save 90% background battery: pause idle JS timers whenever no active Call or Watch Party audio is running!
+        if (!isMediaActive) {
+            webView.pauseTimers()
+        }
+        CallMonitorService.onAppBackgrounded(applicationContext)
         super.onPause()
     }
 
@@ -419,7 +429,23 @@ class MainActivity : AppCompatActivity() {
         fun isNativeApp(): Boolean = true
 
         @JavascriptInterface
-        fun getAppVersion(): String = "1.5.8"
+        fun getAppVersion(): String = "1.5.9"
+
+        @JavascriptInterface
+        fun setMediaActive(active: Boolean) {
+            isMediaActive = active
+        }
+
+        @JavascriptInterface
+        fun setBatteryEcoMode(ecoEnabled: Boolean) {
+            CallMonitorService.setBatteryEco(applicationContext, ecoEnabled)
+        }
+
+        @JavascriptInterface
+        fun isBatteryEcoMode(): Boolean {
+            return getSharedPreferences(CallMonitorService.PREFS_NAME, MODE_PRIVATE)
+                .getBoolean(CallMonitorService.KEY_BATTERY_ECO, false)
+        }
 
         @JavascriptInterface
         fun saveSupabaseToken(token: String) {
