@@ -148,16 +148,25 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private var lastPausedAtMs: Long = 0L
+
     override fun onResume() {
         super.onResume()
         isForeground = true
         webView.resumeTimers()
         webView.onResume()
         CallMonitorService.onAppForegrounded(applicationContext)
+        // Trigger seamless Zero-Logout OTA web update check whenever user resumes app after 90s+
+        if (lastPausedAtMs > 0L && (System.currentTimeMillis() - lastPausedAtMs) > 90000L) {
+            webView.postDelayed({
+                try { webView.evaluateJavascript("window.__nxCheckLiveAutoUpdate && window.__nxCheckLiveAutoUpdate(false);", null) } catch (_: Exception) {}
+            }, 900)
+        }
     }
 
     override fun onPause() {
         isForeground = false
+        lastPausedAtMs = System.currentTimeMillis()
         webView.onPause()
         // Save 90% background battery: pause idle JS timers whenever no active Call or Watch Party audio is running!
         if (!isMediaActive) {
@@ -429,7 +438,7 @@ class MainActivity : AppCompatActivity() {
         fun isNativeApp(): Boolean = true
 
         @JavascriptInterface
-        fun getAppVersion(): String = "1.5.9"
+        fun getAppVersion(): String = "1.6.0"
 
         @JavascriptInterface
         fun setMediaActive(active: Boolean) {
