@@ -28,7 +28,7 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
 /**
- * Ultra-Low-Battery Smart Call & DM Monitor (v1.6.1)
+ * Ultra-Low-Battery Smart Call & DM Monitor (v1.6.2)
  * - ZERO CPU wakeups while Nexus app is open in foreground (WebView handles everything in real time).
  * - Screen-OFF Deep Doze Guard: switches to gentle 75s sleep checks when screen is locked (or 120s in Battery Saver).
  * - Screen-ON instant check + gentle 25s awake background check (0.01% battery impact!).
@@ -62,7 +62,7 @@ class CallMonitorService : Service() {
             if (clean.isEmpty()) return
             val prefs = ctx.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
             prefs.edit().putString(KEY_USERNAME, clean).apply()
-            if (prefs.getBoolean(KEY_BATTERY_ECO, false)) {
+            if (prefs.getBoolean(KEY_BATTERY_ECO, true)) {
                 try { ctx.stopService(Intent(ctx, CallMonitorService::class.java)) } catch (_: Exception) {}
                 return
             }
@@ -93,7 +93,7 @@ class CallMonitorService : Service() {
 
         fun onAppBackgrounded(ctx: Context) {
             val prefs = ctx.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-            if (prefs.getBoolean(KEY_BATTERY_ECO, false)) return
+            if (prefs.getBoolean(KEY_BATTERY_ECO, true)) return
             val u = prefs.getString(KEY_USERNAME, "") ?: ""
             if (u.isBlank()) return
             val inst = activeInstance
@@ -159,7 +159,7 @@ class CallMonitorService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-        if (prefs.getBoolean(KEY_BATTERY_ECO, false)) {
+        if (prefs.getBoolean(KEY_BATTERY_ECO, true)) {
             stopSelf()
             return START_NOT_STICKY
         }
@@ -194,7 +194,7 @@ class CallMonitorService : Service() {
                 runSingleEcoCheck()
             } catch (_: Exception) {
             } finally {
-                if (!MainActivity.isForeground && !getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getBoolean(KEY_BATTERY_ECO, false)) {
+                if (!MainActivity.isForeground && !getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getBoolean(KEY_BATTERY_ECO, true)) {
                     rescheduleNextCheck(computeNextDelayMs())
                 }
             }
@@ -227,7 +227,7 @@ class CallMonitorService : Service() {
     private fun runSingleEcoCheck() {
         if (MainActivity.isForeground || !isNetworkConnected()) return
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-        if (prefs.getBoolean(KEY_BATTERY_ECO, false)) {
+        if (prefs.getBoolean(KEY_BATTERY_ECO, true)) {
             stopSelf()
             return
         }
