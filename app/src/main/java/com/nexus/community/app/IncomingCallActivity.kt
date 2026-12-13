@@ -77,7 +77,7 @@ class IncomingCallActivity : AppCompatActivity() {
         }
 
         val badge = TextView(this).apply {
-            text = if (isVid) "🔔 Nexus Official • Incoming HD Video Call" else "🔔 Nexus Official • Incoming Voice Call"
+            text = if (isVid) "Nexus Video Call" else "Nexus Voice Call"
             setTextColor(Color.parseColor("#34D399"))
             textSize = 13f
             setTypeface(null, Typeface.BOLD)
@@ -91,7 +91,7 @@ class IncomingCallActivity : AppCompatActivity() {
         root.addView(badge)
 
         val encTxt = TextView(this).apply {
-            text = "🛡️ End-to-End Encrypted P2P Call"
+            text = "Encrypted P2P Connection"
             setTextColor(Color.parseColor("#94A3B8"))
             textSize = 11.5f
             setPadding(0, 18, 0, 0)
@@ -155,7 +155,7 @@ class IncomingCallActivity : AppCompatActivity() {
         }
 
         val declineBtn = Button(this).apply {
-            text = "✕  Decline"
+            text = "Decline"
             setTextColor(Color.WHITE)
             textSize = 15.5f
             setTypeface(null, Typeface.BOLD)
@@ -173,7 +173,7 @@ class IncomingCallActivity : AppCompatActivity() {
         }
 
         val answerBtn = Button(this).apply {
-            text = if (isVid) "📹  Answer" else "📞  Answer"
+            text = "Answer"
             setTextColor(Color.parseColor("#020617"))
             textSize = 15.5f
             setTypeface(null, Typeface.BOLD)

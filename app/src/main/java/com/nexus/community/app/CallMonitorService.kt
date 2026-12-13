@@ -28,7 +28,7 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
 /**
- * Ultra-Low-Battery Smart Call & DM Monitor (v1.6.2)
+ * Ultra-Low-Battery Smart Call & DM Monitor (v1.6.3)
  * - ZERO CPU wakeups while Nexus app is open in foreground (WebView handles everything in real time).
  * - Screen-OFF Deep Doze Guard: switches to gentle 75s sleep checks when screen is locked (or 120s in Battery Saver).
  * - Screen-ON instant check + gentle 25s awake background check (0.01% battery impact!).
@@ -397,7 +397,7 @@ class CallMonitorService : Service() {
         )
         val notif = NotificationCompat.Builder(this, CHANNEL_DM)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("💬 $fromName")
+            .setContentTitle(fromName)
             .setContentText(bodyText.take(120))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
@@ -425,7 +425,7 @@ class CallMonitorService : Service() {
         val isVid = mode == "video" || mode == "screen"
         val notif = NotificationCompat.Builder(this, CHANNEL_CALL)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(if (isVid) "📹 Incoming Nexus Video Call" else "📞 Incoming Nexus Voice Call")
+            .setContentTitle(if (isVid) "Nexus Video Call" else "Nexus Voice Call")
             .setContentText("$callerName (@$caller) is calling you...")
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_CALL)

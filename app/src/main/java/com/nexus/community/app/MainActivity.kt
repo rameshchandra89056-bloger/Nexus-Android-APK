@@ -135,7 +135,15 @@ class MainActivity : AppCompatActivity() {
         val extraUrl = intent.getStringExtra("openUrl")
         if (!extraUrl.isNullOrBlank() && extraUrl.startsWith("https://")) return extraUrl
         val dataUri = intent.dataString
-        if (!dataUri.isNullOrBlank() && dataUri.startsWith("https://nexus-community01.vercel.app")) return dataUri
+        if (!dataUri.isNullOrBlank()) {
+            if (dataUri.startsWith("https://nexus-community01.vercel.app")) return dataUri
+            if (dataUri.startsWith("nexusapp://")) {
+                val u = Uri.parse(dataUri)
+                val q = if (!u.encodedQuery.isNullOrBlank()) "?${u.encodedQuery}" else ""
+                val frag = if (!u.encodedFragment.isNullOrBlank()) "#${u.encodedFragment}" else ""
+                return "$HOME_URL/$q$frag"
+            }
+        }
         return null
     }
 
@@ -259,7 +267,7 @@ class MainActivity : AppCompatActivity() {
             ) {
                 super.onReceivedError(view, request, error)
                 if (request?.isForMainFrame == true) {
-                    val offlineHtml = "<!DOCTYPE html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'></head><body style='margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f8fafc;color:#0f172a;font-family:system-ui,sans-serif;text-align:center;padding:24px;'><div><div style='font-size:40px;margin-bottom:8px;'>📡</div><h2 style='margin:0 0 6px;'>Reconnecting to Nexus...</h2><p style='color:#475569;font-size:14px;margin:0 0 18px;'>Network slow ya offline hai — button dabate hi wapas load ho jayega.</p><button onclick=\"location.href='$HOME_URL'\" style='padding:12px 24px;border-radius:12px;background:#10b981;color:#020617;border:none;font-weight:900;font-size:14px;'>Retry Nexus</button></div></body></html>"
+                    val offlineHtml = "<!DOCTYPE html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'></head><body style='margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f8fafc;color:#0f172a;font-family:system-ui,sans-serif;text-align:center;padding:24px;'><div><h2 style='margin:0 0 6px;'>Reconnecting to Nexus...</h2><p style='color:#475569;font-size:14px;margin:0 0 18px;'>Network slow ya offline hai — button dabate hi wapas load ho jayega.</p><button onclick=\"location.href='$HOME_URL'\" style='padding:12px 24px;border-radius:12px;background:#10b981;color:#020617;border:none;font-weight:900;font-size:14px;'>Retry Nexus</button></div></body></html>"
                     view?.loadDataWithBaseURL(HOME_URL, offlineHtml, "text/html", "UTF-8", null)
                 }
             }
@@ -358,9 +366,9 @@ class MainActivity : AppCompatActivity() {
                     }
                     val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
                     dm.enqueue(req)
-                    Toast.makeText(this, "⬇️ Downloading $fileName...", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "Downloading $fileName", Toast.LENGTH_SHORT).show()
                 } catch (_: Exception) {
-                    Toast.makeText(this, "⚠️ Could not start download", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "Unable to start download", Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -423,11 +431,11 @@ class MainActivity : AppCompatActivity() {
                     FileOutputStream(File(dir, fileName)).use { it.write(bytes) }
                 }
                 runOnUiThread {
-                    Toast.makeText(this, "⬇️ Saved to Downloads: $fileName", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "Saved to Downloads: $fileName", Toast.LENGTH_SHORT).show()
                 }
             } catch (_: Exception) {
                 runOnUiThread {
-                    Toast.makeText(this, "⚠️ Could not save file", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "Unable to save file", Toast.LENGTH_SHORT).show()
                 }
             }
         }.start()
