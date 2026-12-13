@@ -28,7 +28,7 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
 /**
- * Ultra-Low-Battery Smart Call & DM Monitor (v1.6.3)
+ * Ultra-Low-Battery Smart Call & DM Monitor (v1.6.4)
  * - ZERO CPU wakeups while Nexus app is open in foreground (WebView handles everything in real time).
  * - Screen-OFF Deep Doze Guard: switches to gentle 75s sleep checks when screen is locked (or 120s in Battery Saver).
  * - Screen-ON instant check + gentle 25s awake background check (0.01% battery impact!).
@@ -62,7 +62,7 @@ class CallMonitorService : Service() {
             if (clean.isEmpty()) return
             val prefs = ctx.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
             prefs.edit().putString(KEY_USERNAME, clean).apply()
-            if (prefs.getBoolean(KEY_BATTERY_ECO, true)) {
+            if (prefs.getBoolean(KEY_BATTERY_ECO, false)) {
                 try { ctx.stopService(Intent(ctx, CallMonitorService::class.java)) } catch (_: Exception) {}
                 return
             }
@@ -93,12 +93,12 @@ class CallMonitorService : Service() {
 
         fun onAppBackgrounded(ctx: Context) {
             val prefs = ctx.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-            if (prefs.getBoolean(KEY_BATTERY_ECO, true)) return
+            if (prefs.getBoolean(KEY_BATTERY_ECO, false)) return
             val u = prefs.getString(KEY_USERNAME, "") ?: ""
             if (u.isBlank()) return
             val inst = activeInstance
             if (inst != null) {
-                inst.rescheduleNextCheck(8000L)
+                inst.rescheduleNextCheck(4000L)
             } else {
                 startForUser(ctx, u)
             }
@@ -130,7 +130,7 @@ class CallMonitorService : Service() {
             when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF -> {
                     // Screen locked -> let phone enter Deep Doze; only gentle 75s eco wake!
-                    if (!MainActivity.isForeground) rescheduleNextCheck(75000L)
+                    if (!MainActivity.isForeground) rescheduleNextCheck(55000L)
                 }
                 Intent.ACTION_SCREEN_ON -> {
                     // Screen unlocked -> immediate quick check for missed calls/DMs!
@@ -159,7 +159,7 @@ class CallMonitorService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-        if (prefs.getBoolean(KEY_BATTERY_ECO, true)) {
+        if (prefs.getBoolean(KEY_BATTERY_ECO, false)) {
             stopSelf()
             return START_NOT_STICKY
         }
@@ -175,7 +175,7 @@ class CallMonitorService : Service() {
         if (MainActivity.isForeground) {
             pauseLoopWhileForeground()
         } else {
-            rescheduleNextCheck(6000L)
+            rescheduleNextCheck(3000L)
         }
         return START_STICKY
     }
@@ -194,7 +194,7 @@ class CallMonitorService : Service() {
                 runSingleEcoCheck()
             } catch (_: Exception) {
             } finally {
-                if (!MainActivity.isForeground && !getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getBoolean(KEY_BATTERY_ECO, true)) {
+                if (!MainActivity.isForeground && !getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getBoolean(KEY_BATTERY_ECO, false)) {
                     rescheduleNextCheck(computeNextDelayMs())
                 }
             }
@@ -207,9 +207,9 @@ class CallMonitorService : Service() {
         val powerSave = pm?.isPowerSaveMode ?: false
         return when {
             powerSave && !awake -> 120000L
-            !awake -> 75000L
+            !awake -> 55000L
             powerSave -> 45000L
-            else -> 25000L
+            else -> 12000L
         }
     }
 
@@ -227,7 +227,7 @@ class CallMonitorService : Service() {
     private fun runSingleEcoCheck() {
         if (MainActivity.isForeground || !isNetworkConnected()) return
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-        if (prefs.getBoolean(KEY_BATTERY_ECO, true)) {
+        if (prefs.getBoolean(KEY_BATTERY_ECO, false)) {
             stopSelf()
             return
         }
