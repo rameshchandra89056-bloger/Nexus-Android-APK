@@ -4,6 +4,10 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.DownloadManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import androidx.core.app.NotificationCompat
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -446,7 +450,7 @@ class MainActivity : AppCompatActivity() {
         fun isNativeApp(): Boolean = true
 
         @JavascriptInterface
-        fun getAppVersion(): String = "1.6.4"
+        fun getAppVersion(): String = "1.6.7"
 
         @JavascriptInterface
         fun setMediaActive(active: Boolean) {
@@ -491,6 +495,45 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun logoutUser() {
             CallMonitorService.stopAll(applicationContext)
+        }
+
+        @JavascriptInterface
+        fun showNotification(title: String, body: String) {
+            try {
+                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val ch = NotificationChannel(
+                        CallMonitorService.CHANNEL_DM,
+                        "Nexus Messages",
+                        NotificationManager.IMPORTANCE_HIGH
+                    ).apply {
+                        enableVibration(true)
+                        lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                    }
+                    nm.createNotificationChannel(ch)
+                }
+                val openIntent = Intent(applicationContext, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                }
+                val pi = PendingIntent.getActivity(
+                    applicationContext,
+                    (System.currentTimeMillis() and 0xFFFF).toInt(),
+                    openIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                val notif = NotificationCompat.Builder(applicationContext, CallMonitorService.CHANNEL_DM)
+                    .setSmallIcon(R.mipmap.ic_launcher)
+                    .setContentTitle(title.ifBlank { "Nexus Community" })
+                    .setContentText(body.ifBlank { "New update on Nexus" })
+                    .setStyle(NotificationCompat.BigTextStyle().bigText(body.ifBlank { "New update on Nexus" }))
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                    .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                    .setAutoCancel(true)
+                    .setContentIntent(pi)
+                    .build()
+                nm.notify(CallMonitorService.NOTIF_DM_ID + ((title.hashCode() and 0x7F)), notif)
+            } catch (_: Exception) {}
         }
 
         @JavascriptInterface

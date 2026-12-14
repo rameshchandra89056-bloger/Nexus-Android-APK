@@ -28,7 +28,7 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
 /**
- * Ultra-Low-Battery Smart Call & DM Monitor (v1.6.4)
+ * Ultra-Low-Battery Smart Call & DM Monitor (v1.6.7)
  * - ZERO CPU wakeups while Nexus app is open in foreground (WebView handles everything in real time).
  * - Screen-OFF Deep Doze Guard: switches to gentle 75s sleep checks when screen is locked (or 120s in Battery Saver).
  * - Screen-ON instant check + gentle 25s awake background check (0.01% battery impact!).
@@ -49,6 +49,7 @@ class CallMonitorService : Service() {
         const val KEY_SB_TOKEN = "sb_access_token"
         const val KEY_BATTERY_ECO = "battery_eco_mode"
         const val KEY_LAST_DM_TS = "last_notified_dm_ts"
+        const val KEY_LAST_NTF_TS = "last_notified_ntf_ts"
         const val FIRESTORE_BASE = "https://firestore.googleapis.com/v1/projects/nexus-community-bf99c/databases/(default)/documents"
         const val SB_PROXY_BASE = "https://nexus-community01.vercel.app/sb/rest/v1"
         const val SB_PUB_KEY = "sb_publishable_jpH6tVu1sCNSwLmgvRTxrw_w8xq5thV"
@@ -62,10 +63,7 @@ class CallMonitorService : Service() {
             if (clean.isEmpty()) return
             val prefs = ctx.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
             prefs.edit().putString(KEY_USERNAME, clean).apply()
-            if (prefs.getBoolean(KEY_BATTERY_ECO, false)) {
-                try { ctx.stopService(Intent(ctx, CallMonitorService::class.java)) } catch (_: Exception) {}
-                return
-            }
+            // Smart Eco keeps service alive at low battery cost so lock-screen alerts always arrive
             val intent = Intent(ctx, CallMonitorService::class.java)
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -79,12 +77,8 @@ class CallMonitorService : Service() {
         fun setBatteryEco(ctx: Context, ecoEnabled: Boolean) {
             val prefs = ctx.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
             prefs.edit().putBoolean(KEY_BATTERY_ECO, ecoEnabled).apply()
-            if (ecoEnabled) {
-                try { ctx.stopService(Intent(ctx, CallMonitorService::class.java)) } catch (_: Exception) {}
-            } else {
-                val u = prefs.getString(KEY_USERNAME, "") ?: ""
-                if (u.isNotBlank()) startForUser(ctx, u)
-            }
+            val u = prefs.getString(KEY_USERNAME, "") ?: ""
+            if (u.isNotBlank() && !MainActivity.isForeground) startForUser(ctx, u)
         }
 
         fun onAppForegrounded(ctx: Context) {
@@ -93,7 +87,6 @@ class CallMonitorService : Service() {
 
         fun onAppBackgrounded(ctx: Context) {
             val prefs = ctx.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-            if (prefs.getBoolean(KEY_BATTERY_ECO, false)) return
             val u = prefs.getString(KEY_USERNAME, "") ?: ""
             if (u.isBlank()) return
             val inst = activeInstance
@@ -158,11 +151,7 @@ class CallMonitorService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-        if (prefs.getBoolean(KEY_BATTERY_ECO, false)) {
-            stopSelf()
-            return START_NOT_STICKY
-        }
+        // Service stays alive in Eco Mode with slower poll cadence so lock-screen notifications never die
         val bgNotif = buildSilentServiceNotification()
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -194,7 +183,7 @@ class CallMonitorService : Service() {
                 runSingleEcoCheck()
             } catch (_: Exception) {
             } finally {
-                if (!MainActivity.isForeground && !getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getBoolean(KEY_BATTERY_ECO, false)) {
+                if (!MainActivity.isForeground) {
                     rescheduleNextCheck(computeNextDelayMs())
                 }
             }
@@ -202,13 +191,15 @@ class CallMonitorService : Service() {
     }
 
     private fun computeNextDelayMs(): Long {
+        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        val eco = prefs.getBoolean(KEY_BATTERY_ECO, false)
         val pm = try { getSystemService(Context.POWER_SERVICE) as PowerManager } catch (_: Exception) { null }
         val awake = pm?.isInteractive ?: true
-        val powerSave = pm?.isPowerSaveMode ?: false
+        val powerSave = (pm?.isPowerSaveMode ?: false) || eco
         return when {
             powerSave && !awake -> 120000L
-            !awake -> 55000L
-            powerSave -> 45000L
+            !awake -> 45000L
+            powerSave -> 40000L
             else -> 12000L
         }
     }
@@ -227,10 +218,6 @@ class CallMonitorService : Service() {
     private fun runSingleEcoCheck() {
         if (MainActivity.isForeground || !isNetworkConnected()) return
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-        if (prefs.getBoolean(KEY_BATTERY_ECO, false)) {
-            stopSelf()
-            return
-        }
         val username = prefs.getString(KEY_USERNAME, "") ?: ""
         if (username.isBlank()) return
 
@@ -242,7 +229,9 @@ class CallMonitorService : Service() {
             if (!fbOk) pollSupabaseCallsSafely(username)
         }
         // Check unread 1:1 DM alerts via our lightweight /sb proxy in the same wake cycle (0 extra wakeups!)
+        pollFirestoreDmNotificationSafely(username)
         pollSupabaseDmNotificationSafely(username)
+        pollFirestoreNotificationsSafely(username)
     }
 
     private fun pollFirestoreRingInbox(username: String): Boolean {
@@ -345,8 +334,7 @@ class CallMonitorService : Service() {
     private fun pollSupabaseDmNotificationSafely(username: String) {
         try {
             val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-            val sbJwt = prefs.getString(KEY_SB_TOKEN, "") ?: ""
-            if (sbJwt.isBlank()) return
+            val sbJwt = prefs.getString(KEY_SB_TOKEN, "")?.ifBlank { SB_PUB_KEY } ?: SB_PUB_KEY
             val lastNotifiedTs = prefs.getLong(KEY_LAST_DM_TS, System.currentTimeMillis())
             if (!prefs.contains(KEY_LAST_DM_TS)) {
                 prefs.edit().putLong(KEY_LAST_DM_TS, lastNotifiedTs).apply()
@@ -380,6 +368,137 @@ class CallMonitorService : Service() {
                     else "New message on Nexus"
                 }
                 showDmNotification(fromUser, fromName, text)
+            } finally { c.disconnect() }
+        } catch (_: Exception) {}
+    }
+
+    private fun readFirestoreTimestamp(fields: JSONObject, key: String): Long {
+        val obj = fields.optJSONObject(key) ?: return 0L
+        obj.optString("integerValue", "").toLongOrNull()?.let { return it }
+        val dbl = obj.optDouble("doubleValue", Double.NaN)
+        if (!dbl.isNaN() && dbl > 0.0) return dbl.toLong()
+        return 0L
+    }
+
+    private fun pollFirestoreDmNotificationSafely(username: String) {
+        if (System.currentTimeMillis() < quotaPausedUntilMs) return
+        try {
+            val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+            val lastNotifiedTs = prefs.getLong(KEY_LAST_DM_TS, System.currentTimeMillis())
+            if (!prefs.contains(KEY_LAST_DM_TS)) {
+                prefs.edit().putLong(KEY_LAST_DM_TS, lastNotifiedTs).apply()
+                return
+            }
+            val url = URL("$FIRESTORE_BASE:runQuery")
+            val bodyJson = JSONObject().put("structuredQuery", JSONObject()
+                .put("from", JSONArray().put(JSONObject().put("collectionId", "nexus_private_dms")))
+                .put("where", JSONObject().put("fieldFilter", JSONObject()
+                    .put("field", JSONObject().put("fieldPath", "toUser"))
+                    .put("op", "EQUAL")
+                    .put("value", JSONObject().put("stringValue", username.lowercase().trim()))
+                ))
+                .put("limit", 8)
+            )
+            val c = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                connectTimeout = 5000
+                readTimeout = 5000
+            }
+            try {
+                OutputStreamWriter(c.outputStream).use { it.write(bodyJson.toString()) }
+                val code = c.responseCode
+                if (code == 429 || code == 403) {
+                    quotaPausedUntilMs = System.currentTimeMillis() + 15L * 60L * 1000L
+                    return
+                }
+                if (code !in 200..299) return
+                val resp = c.inputStream.bufferedReader().use { it.readText() }
+                val arr = JSONArray(resp)
+                var maxTs = lastNotifiedTs
+                var bestFrom = ""
+                var bestName = ""
+                var bestText = ""
+                for (i in 0 until arr.length()) {
+                    val doc = arr.optJSONObject(i)?.optJSONObject("document") ?: continue
+                    val fields = doc.optJSONObject("fields") ?: continue
+                    if (fields.optJSONObject("deleted")?.optBoolean("booleanValue", false) == true) continue
+                    if (fields.optJSONObject("seen")?.optBoolean("booleanValue", false) == true) continue
+                    val ts = readFirestoreTimestamp(fields, "createdAt")
+                    if (ts > maxTs) {
+                        maxTs = ts
+                        bestFrom = fields.optJSONObject("fromUser")?.optString("stringValue", "") ?: ""
+                        bestName = fields.optJSONObject("fromName")?.optString("stringValue", bestFrom)?.ifBlank { bestFrom } ?: bestFrom
+                        val rawTxt = fields.optJSONObject("text")?.optString("stringValue", "") ?: ""
+                        val hasImg = (fields.optJSONObject("imgUrl")?.optString("stringValue", "") ?: "").isNotBlank()
+                        val hasAud = (fields.optJSONObject("audioData")?.optString("stringValue", "") ?: "").isNotBlank()
+                        bestText = rawTxt.ifBlank { if (hasAud) "Voice Note" else if (hasImg) "Photo" else "New message on Nexus" }
+                    }
+                }
+                if (maxTs > lastNotifiedTs && bestFrom.isNotBlank()) {
+                    prefs.edit().putLong(KEY_LAST_DM_TS, maxTs).apply()
+                    showDmNotification(bestFrom, bestName, bestText)
+                }
+            } finally { c.disconnect() }
+        } catch (_: Exception) {}
+    }
+
+    private fun pollFirestoreNotificationsSafely(username: String) {
+        if (System.currentTimeMillis() < quotaPausedUntilMs) return
+        try {
+            val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+            val lastTs = prefs.getLong(KEY_LAST_NTF_TS, System.currentTimeMillis())
+            if (!prefs.contains(KEY_LAST_NTF_TS)) {
+                prefs.edit().putLong(KEY_LAST_NTF_TS, lastTs).apply()
+                return
+            }
+            val url = URL("$FIRESTORE_BASE:runQuery")
+            val bodyJson = JSONObject().put("structuredQuery", JSONObject()
+                .put("from", JSONArray().put(JSONObject().put("collectionId", "nexus_notifications")))
+                .put("where", JSONObject().put("fieldFilter", JSONObject()
+                    .put("field", JSONObject().put("fieldPath", "toUser"))
+                    .put("op", "EQUAL")
+                    .put("value", JSONObject().put("stringValue", username.lowercase().trim()))
+                ))
+                .put("limit", 6)
+            )
+            val c = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                connectTimeout = 5000
+                readTimeout = 5000
+            }
+            try {
+                OutputStreamWriter(c.outputStream).use { it.write(bodyJson.toString()) }
+                val code = c.responseCode
+                if (code == 429 || code == 403) {
+                    quotaPausedUntilMs = System.currentTimeMillis() + 15L * 60L * 1000L
+                    return
+                }
+                if (code !in 200..299) return
+                val resp = c.inputStream.bufferedReader().use { it.readText() }
+                val arr = JSONArray(resp)
+                var maxTs = lastTs
+                var latestTitle = ""
+                var latestBody = ""
+                var latestFrom = ""
+                for (i in 0 until arr.length()) {
+                    val doc = arr.optJSONObject(i)?.optJSONObject("document") ?: continue
+                    val fields = doc.optJSONObject("fields") ?: continue
+                    val ts = readFirestoreTimestamp(fields, "createdAt")
+                    if (ts > maxTs) {
+                        maxTs = ts
+                        latestTitle = fields.optJSONObject("title")?.optString("stringValue", "") ?: ""
+                        latestBody = fields.optJSONObject("body")?.optString("stringValue", "") ?: ""
+                        latestFrom = fields.optJSONObject("fromUser")?.optString("stringValue", "nexus") ?: "nexus"
+                    }
+                }
+                if (maxTs > lastTs && latestTitle.isNotBlank()) {
+                    prefs.edit().putLong(KEY_LAST_NTF_TS, maxTs).apply()
+                    showDmNotification(latestFrom, latestTitle, latestBody.ifBlank { "New activity on Nexus" })
+                }
             } finally { c.disconnect() }
         } catch (_: Exception) {}
     }
