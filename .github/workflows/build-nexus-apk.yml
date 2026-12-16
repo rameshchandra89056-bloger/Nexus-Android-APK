@@ -1,4 +1,4 @@
-name: Build Official Nexus Android APK (v1.7.4)
+name: Build Official Nexus Android APK (v1.7.5)
 
 on:
   workflow_dispatch:
@@ -38,28 +38,28 @@ jobs:
 
       - name: Rename Final APK
         run: |
-          cp app/build/outputs/apk/release/app-release.apk Nexus-Official-v1.7.4.apk
+          cp app/build/outputs/apk/release/app-release.apk Nexus-Official-v1.7.5.apk
           cp app/build/outputs/apk/release/app-release.apk Nexus-Official-Latest.apk
-          ls -lh Nexus-Official-v1.7.4.apk Nexus-Official-Latest.apk
+          ls -lh Nexus-Official-v1.7.5.apk Nexus-Official-Latest.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Nexus-Official-v1.7.4-APK
-          path: Nexus-Official-v1.7.4.apk
+          name: Nexus-Official-v1.7.5-APK
+          path: Nexus-Official-v1.7.5.apk
           retention-days: 30
 
-      - name: Publish Direct Download Release (v1.7.4)
+      - name: Publish Direct Download Release (v1.7.5)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.7.4
-          name: Nexus Official Android APK (v1.7.4)
+          tag_name: v1.7.5
+          name: Nexus Official Android APK (v1.7.5)
           body: |
-            Official Nexus Community Native Android APK (v1.7.4):
+            Official Nexus Community Native Android APK (v1.7.5):
             - PERMANENT BACKGROUND & LOCK-SCREEN NOTIFICATIONS FIX (newest-first Firestore + Supabase sync, sound/vibration/LED, 6s/18s smart checks & 1-tap Unrestricted Battery setup)
             - INSTANT 0.1s REAL-TIME MESSAGES (20s WebSocket grace window on app switch + auto-sync on resume)
             - 1-TAP GMAIL OTP AUTO-FILL & MAGIC-LINK DEEP-LINK LOGIN
             - Gboard Direct Stickers, Full-Screen Incoming Calls & 1-Step Hardware Back Navigation
           files: |
-            Nexus-Official-v1.7.4.apk
+            Nexus-Official-v1.7.5.apk
             Nexus-Official-Latest.apk

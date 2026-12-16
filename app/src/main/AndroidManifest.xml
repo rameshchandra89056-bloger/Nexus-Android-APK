@@ -76,6 +76,17 @@
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".MonitorWakeReceiver"
+            android:enabled="true"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.nexus.community.app.ACTION_DOZE_HEARTBEAT" />
+                <action android:name="com.nexus.community.app.ACTION_RESTART_MONITOR" />
             </intent-filter>
         </receiver>
 

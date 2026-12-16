@@ -91,13 +91,21 @@ class MainActivity : AppCompatActivity() {
 
     private val runtimePermsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) { _ ->
+    ) { grants ->
         val req = pendingWebRtcPermission
         pendingWebRtcPermission = null
         if (req != null) {
             try {
                 req.grant(req.resources)
             } catch (_: Exception) {
+            }
+        }
+        // v1.7.5: As soon as POST_NOTIFICATIONS is granted on Android 13+, immediately wake CallMonitorService!
+        if (grants[Manifest.permission.POST_NOTIFICATIONS] == true) {
+            val savedU = getSharedPreferences(CallMonitorService.PREFS_NAME, MODE_PRIVATE)
+                .getString(CallMonitorService.KEY_USERNAME, "") ?: ""
+            if (savedU.isNotBlank()) {
+                CallMonitorService.startForUser(applicationContext, savedU)
             }
         }
     }
@@ -470,7 +478,7 @@ class MainActivity : AppCompatActivity() {
         fun isNativeApp(): Boolean = true
 
         @JavascriptInterface
-        fun getAppVersion(): String = "1.7.4"
+        fun getAppVersion(): String = "1.7.5"
 
         @JavascriptInterface
         fun setMediaActive(active: Boolean) {
@@ -596,6 +604,18 @@ class MainActivity : AppCompatActivity() {
                     pm.isIgnoringBatteryOptimizations(packageName)
                 } else true
             } catch (_: Exception) { false }
+        }
+
+        @JavascriptInterface
+        fun openAppNotificationSettings() {
+            runOnUiThread {
+                try {
+                    val i = Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                        putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName)
+                    }
+                    startActivity(i)
+                } catch (_: Exception) {}
+            }
         }
 
         @JavascriptInterface
