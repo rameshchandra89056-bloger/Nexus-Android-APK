@@ -232,12 +232,13 @@ class CallMonitorService : Service() {
             val fbOk = pollFirestoreRingInbox(username)
             if (!fbOk) pollSupabaseCallsSafely(username)
         }
-        // 2. DMs: Direct Supabase REST FIRST (0 Firestore reads & 0 Vercel bandwidth!); fallback to Firestore ONLY if Supabase fails!
+        // 2. Federated Single-Write DMs: Check Supabase direct (0 Firestore reads) AND lightweight Firestore limit=2 every 2nd cycle!
+        // Works 100% whether the DM was stored ONLY in Firebase OR ONLY in Supabase (Zero Duplicate Storage!)
         val sbDmOk = pollSupabaseDmNotificationSafely(username)
-        if (!sbDmOk && nowMs >= quotaPausedUntilMs) {
+        if (nowMs >= quotaPausedUntilMs && (!sbDmOk || cycle % 2L == 1L)) {
             pollFirestoreDmNotificationSafely(username)
         }
-        // 3. General Notifications: Check every 4th cycle (~60s awake / 3m asleep) with limit=4 (140x less Firestore reads!)
+        // 3. General Notifications: Check every 4th cycle (~60s awake / 3m asleep) with limit=3
         if (cycle % 4L == 1L && nowMs >= quotaPausedUntilMs) {
             pollFirestoreNotificationsSafely(username)
         }
@@ -421,7 +422,7 @@ class CallMonitorService : Service() {
                     .put("op", "EQUAL")
                     .put("value", JSONObject().put("stringValue", username.lowercase().trim()))
                 ))
-                .put("limit", 4)
+                .put("limit", 2)
             )
             val c = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
