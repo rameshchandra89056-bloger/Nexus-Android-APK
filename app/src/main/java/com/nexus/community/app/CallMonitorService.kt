@@ -222,7 +222,6 @@ class CallMonitorService : Service() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        // v1.7.5 SWIPE-SAFE RESURRECTION: Even if user clears Nexus from Recent Apps, lock-screen alerts stay alive!
         val u = getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getString(KEY_USERNAME, "") ?: ""
         if (u.isNotBlank()) {
             try {
@@ -316,7 +315,7 @@ class CallMonitorService : Service() {
         if (nowMs >= quotaPausedUntilMs && (!sbDmOk || cycle % 2L == 1L)) {
             pollFirestoreDmNotificationSafely(username)
         }
-        // 3. Group Chat Lock-Screen Alerts: Check Supabase + Firestore every 2nd cycle so Group Chats ALWAYS notify outside app!
+        // 3. Group Chat Lock-Screen Alerts: Check Supabase + Firestore every 2nd cycle!
         if (cycle % 2L == 0L) {
             val sbGrpOk = pollSupabaseGroupNotificationSafely(username)
             if (!sbGrpOk && nowMs >= quotaPausedUntilMs) {
@@ -735,7 +734,7 @@ class CallMonitorService : Service() {
                     .put("op", "EQUAL")
                     .put("value", JSONObject().put("stringValue", username.lowercase().trim()))
                 ))
-                .put("limit", 6)
+                .put("limit", 4)
             )
             val c = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"

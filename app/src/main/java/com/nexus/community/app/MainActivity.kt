@@ -100,7 +100,6 @@ class MainActivity : AppCompatActivity() {
             } catch (_: Exception) {
             }
         }
-        // v1.7.5: As soon as POST_NOTIFICATIONS is granted on Android 13+, immediately wake CallMonitorService!
         if (grants[Manifest.permission.POST_NOTIFICATIONS] == true) {
             val savedU = getSharedPreferences(CallMonitorService.PREFS_NAME, MODE_PRIVATE)
                 .getString(CallMonitorService.KEY_USERNAME, "") ?: ""

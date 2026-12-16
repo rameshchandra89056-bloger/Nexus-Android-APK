@@ -7,8 +7,8 @@ import android.os.Build
 
 /**
  * v1.7.5 Doze-Safe & Swipe-Safe Lock-Screen Wake Receiver
- * Ensures background notifications (1:1 DM, Group Chat, Calls & Activity) keep arriving
- * even when the screen is locked in Android Doze mode or the user swipes Nexus from Recents!
+ * Keeps 1:1 DM, Group Chat, Live Call & Activity alerts alive even when the screen is locked
+ * in Android Doze mode or the user swipes Nexus from Recent Apps!
  */
 class MonitorWakeReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
