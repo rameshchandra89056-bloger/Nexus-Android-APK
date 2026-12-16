@@ -170,13 +170,23 @@ class MainActivity : AppCompatActivity() {
     }
 
     private var lastPausedAtMs: Long = 0L
+    private val bgTimerPauseRunnable = Runnable {
+        if (!isForeground && !isMediaActive) {
+            try { webView.pauseTimers() } catch (_: Exception) {}
+        }
+    }
 
     override fun onResume() {
         super.onResume()
         isForeground = true
+        webView.removeCallbacks(bgTimerPauseRunnable)
         webView.resumeTimers()
         webView.onResume()
         CallMonitorService.onAppForegrounded(applicationContext)
+        // v1.7.0: Instantly flush & sync DM/Group messages when returning to Nexus App!
+        webView.postDelayed({
+            try { webView.evaluateJavascript("window.__nxForceInstantSync && window.__nxForceInstantSync();", null) } catch (_: Exception) {}
+        }, 250)
         // Trigger seamless Zero-Logout OTA web update check whenever user resumes app after 90s+
         if (lastPausedAtMs > 0L && (System.currentTimeMillis() - lastPausedAtMs) > 90000L) {
             webView.postDelayed({
@@ -189,9 +199,10 @@ class MainActivity : AppCompatActivity() {
         isForeground = false
         lastPausedAtMs = System.currentTimeMillis()
         webView.onPause()
-        // Save 90% background battery: pause idle JS timers whenever no active Call or Watch Party audio is running!
+        // v1.7.0: 20s grace delay before pausing JS timers so switching to Gmail (for OTP) or quick chats never drops WebSockets!
+        webView.removeCallbacks(bgTimerPauseRunnable)
         if (!isMediaActive) {
-            webView.pauseTimers()
+            webView.postDelayed(bgTimerPauseRunnable, 20000L)
         }
         CallMonitorService.onAppBackgrounded(applicationContext)
         super.onPause()
@@ -459,7 +470,7 @@ class MainActivity : AppCompatActivity() {
         fun isNativeApp(): Boolean = true
 
         @JavascriptInterface
-        fun getAppVersion(): String = "1.6.9"
+        fun getAppVersion(): String = "1.7.0"
 
         @JavascriptInterface
         fun setMediaActive(active: Boolean) {
@@ -575,6 +586,39 @@ class MainActivity : AppCompatActivity() {
         fun isBiometricLockEnabled(): Boolean {
             return getSharedPreferences(CallMonitorService.PREFS_NAME, MODE_PRIVATE)
                 .getBoolean("bio_lock_enabled", false)
+        }
+
+        @JavascriptInterface
+        fun isIgnoringBatteryOptimizations(): Boolean {
+            return try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    val pm = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+                    pm.isIgnoringBatteryOptimizations(packageName)
+                } else true
+            } catch (_: Exception) { false }
+        }
+
+        @JavascriptInterface
+        fun requestBatteryOptimizationExemption() {
+            runOnUiThread {
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        val pm = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+                        if (!pm.isIgnoringBatteryOptimizations(packageName)) {
+                            val i = Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                                data = Uri.parse("package:$packageName")
+                            }
+                            startActivity(i)
+                        } else {
+                            Toast.makeText(this@MainActivity, "Background notifications already unrestricted!", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                } catch (_: Exception) {
+                    try {
+                        startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                    } catch (_: Exception) {}
+                }
+            }
         }
     }
 

@@ -1,4 +1,4 @@
-name: Build Official Nexus Android APK (v144)
+name: Build Official Nexus Android APK (v1.7.0)
 
 on:
   workflow_dispatch:
@@ -38,24 +38,28 @@ jobs:
 
       - name: Rename Final APK
         run: |
-          cp app/build/outputs/apk/release/app-release.apk Nexus-Official-v144.apk
-          ls -lh Nexus-Official-v144.apk
+          cp app/build/outputs/apk/release/app-release.apk Nexus-Official-v1.7.0.apk
+          cp app/build/outputs/apk/release/app-release.apk Nexus-Official-Latest.apk
+          ls -lh Nexus-Official-v1.7.0.apk Nexus-Official-Latest.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Nexus-Official-v144-APK
-          path: Nexus-Official-v144.apk
+          name: Nexus-Official-v1.7.0-APK
+          path: Nexus-Official-v1.7.0.apk
           retention-days: 30
 
-      - name: Publish Direct Download Release (v144)
+      - name: Publish Direct Download Release (v1.7.0)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v144
-          name: Nexus Official Android APK (v144)
+          tag_name: v1.7.0
+          name: Nexus Official Android APK (v1.7.0)
           body: |
-            Official Nexus Community Native Android APK (v144):
-            - Unlocks Android Gboard Direct Stickers, GIFs, Emoji Kitchen & Clipboard Images (Zero "not supported" error!)
-            - Full-Screen Lock-Screen Incoming Call Wake-Up + Native Ringtone & Vibration
-            - Smooth 1-Step Hardware Back Navigation + Native WebRTC Voice & Video Calls
-          files: Nexus-Official-v144.apk
+            Official Nexus Community Native Android APK (v1.7.0):
+            - PERMANENT BACKGROUND & LOCK-SCREEN NOTIFICATIONS FIX (newest-first Firestore + Supabase sync, sound/vibration/LED, 6s/18s smart checks & 1-tap Unrestricted Battery setup)
+            - INSTANT 0.1s REAL-TIME MESSAGES (20s WebSocket grace window on app switch + auto-sync on resume)
+            - 1-TAP GMAIL OTP AUTO-FILL & MAGIC-LINK DEEP-LINK LOGIN
+            - Gboard Direct Stickers, Full-Screen Incoming Calls & 1-Step Hardware Back Navigation
+          files: |
+            Nexus-Official-v1.7.0.apk
+            Nexus-Official-Latest.apk

@@ -197,10 +197,10 @@ class CallMonitorService : Service() {
         val awake = pm?.isInteractive ?: true
         val powerSave = (pm?.isPowerSaveMode ?: false) || eco
         return when {
-            powerSave && !awake -> 120000L
-            !awake -> 45000L
-            powerSave -> 40000L
-            else -> 12000L
+            powerSave && !awake -> 45000L
+            !awake -> 18000L
+            powerSave -> 20000L
+            else -> 6000L
         }
     }
 
@@ -335,13 +335,15 @@ class CallMonitorService : Service() {
         try {
             val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
             val sbJwt = prefs.getString(KEY_SB_TOKEN, "")?.ifBlank { SB_PUB_KEY } ?: SB_PUB_KEY
-            val lastNotifiedTs = prefs.getLong(KEY_LAST_DM_TS, System.currentTimeMillis())
-            if (!prefs.contains(KEY_LAST_DM_TS)) {
-                prefs.edit().putLong(KEY_LAST_DM_TS, lastNotifiedTs).apply()
-                return
+            val lastNotifiedTs = if (prefs.contains(KEY_LAST_DM_TS)) {
+                prefs.getLong(KEY_LAST_DM_TS, System.currentTimeMillis() - 90000L)
+            } else {
+                val initTs = System.currentTimeMillis() - 90000L
+                prefs.edit().putLong(KEY_LAST_DM_TS, initTs).apply()
+                initTs
             }
             val safeU = URLEncoder.encode(username.lowercase().trim(), "UTF-8")
-            val sbUrl = URL("$SB_PROXY_BASE/nexus_dms?to_user=eq.$safeU&created_at=gt.$lastNotifiedTs&order=created_at.desc&limit=1")
+            val sbUrl = URL("$SB_PROXY_BASE/nexus_dms?to_user=eq.$safeU&created_at=gt.$lastNotifiedTs&order=created_at.desc&limit=5")
             val c = (sbUrl.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 setRequestProperty("apikey", SB_PUB_KEY)
@@ -384,10 +386,12 @@ class CallMonitorService : Service() {
         if (System.currentTimeMillis() < quotaPausedUntilMs) return
         try {
             val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-            val lastNotifiedTs = prefs.getLong(KEY_LAST_DM_TS, System.currentTimeMillis())
-            if (!prefs.contains(KEY_LAST_DM_TS)) {
-                prefs.edit().putLong(KEY_LAST_DM_TS, lastNotifiedTs).apply()
-                return
+            val lastNotifiedTs = if (prefs.contains(KEY_LAST_DM_TS)) {
+                prefs.getLong(KEY_LAST_DM_TS, System.currentTimeMillis() - 90000L)
+            } else {
+                val initTs = System.currentTimeMillis() - 90000L
+                prefs.edit().putLong(KEY_LAST_DM_TS, initTs).apply()
+                initTs
             }
             val url = URL("$FIRESTORE_BASE:runQuery")
             val bodyJson = JSONObject().put("structuredQuery", JSONObject()
@@ -397,7 +401,7 @@ class CallMonitorService : Service() {
                     .put("op", "EQUAL")
                     .put("value", JSONObject().put("stringValue", username.lowercase().trim()))
                 ))
-                .put("limit", 8)
+                .put("limit", 30)
             )
             val c = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
@@ -448,10 +452,12 @@ class CallMonitorService : Service() {
         if (System.currentTimeMillis() < quotaPausedUntilMs) return
         try {
             val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-            val lastTs = prefs.getLong(KEY_LAST_NTF_TS, System.currentTimeMillis())
-            if (!prefs.contains(KEY_LAST_NTF_TS)) {
-                prefs.edit().putLong(KEY_LAST_NTF_TS, lastTs).apply()
-                return
+            val lastTs = if (prefs.contains(KEY_LAST_NTF_TS)) {
+                prefs.getLong(KEY_LAST_NTF_TS, System.currentTimeMillis() - 90000L)
+            } else {
+                val initTs = System.currentTimeMillis() - 90000L
+                prefs.edit().putLong(KEY_LAST_NTF_TS, initTs).apply()
+                initTs
             }
             val url = URL("$FIRESTORE_BASE:runQuery")
             val bodyJson = JSONObject().put("structuredQuery", JSONObject()
@@ -461,7 +467,7 @@ class CallMonitorService : Service() {
                     .put("op", "EQUAL")
                     .put("value", JSONObject().put("stringValue", username.lowercase().trim()))
                 ))
-                .put("limit", 6)
+                .put("limit", 35)
             )
             val c = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
@@ -491,7 +497,9 @@ class CallMonitorService : Service() {
                     if (ts > maxTs) {
                         maxTs = ts
                         latestTitle = fields.optJSONObject("title")?.optString("stringValue", "") ?: ""
-                        latestBody = fields.optJSONObject("body")?.optString("stringValue", "") ?: ""
+                        latestBody = (fields.optJSONObject("body")?.optString("stringValue", "") ?: "").ifBlank {
+                            fields.optJSONObject("text")?.optString("stringValue", "") ?: ""
+                        }
                         latestFrom = fields.optJSONObject("fromUser")?.optString("stringValue", "nexus") ?: "nexus"
                     }
                 }
@@ -519,8 +527,11 @@ class CallMonitorService : Service() {
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(fromName)
             .setContentText(bodyText.take(120))
+            .setStyle(NotificationCompat.BigTextStyle().bigText(bodyText.take(260)))
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
             .setContentIntent(pi)
             .build()
@@ -586,6 +597,8 @@ class CallMonitorService : Service() {
 
             val dmCh = NotificationChannel(CHANNEL_DM, "Nexus Messages", NotificationManager.IMPORTANCE_HIGH).apply {
                 enableVibration(true)
+                enableLights(true)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
             nm.createNotificationChannel(dmCh)
 
