@@ -51,12 +51,14 @@ class CallMonitorService : Service() {
         const val KEY_LAST_DM_TS = "last_notified_dm_ts"
         const val KEY_LAST_NTF_TS = "last_notified_ntf_ts"
         const val FIRESTORE_BASE = "https://firestore.googleapis.com/v1/projects/nexus-community-bf99c/databases/(default)/documents"
+        const val SB_DIRECT_BASE = "https://fegmtyoxijvktoxtealo.supabase.co/rest/v1"
         const val SB_PROXY_BASE = "https://nexus-community01.vercel.app/sb/rest/v1"
         const val SB_PUB_KEY = "sb_publishable_jpH6tVu1sCNSwLmgvRTxrw_w8xq5thV"
 
         @Volatile var lastAlertedCallId: String = ""
         @Volatile var quotaPausedUntilMs: Long = 0L
         @Volatile var activeInstance: CallMonitorService? = null
+        @Volatile var pollCycleCounter: Long = 0L
 
         fun startForUser(ctx: Context, username: String) {
             val clean = username.trim().lowercase()
@@ -197,10 +199,10 @@ class CallMonitorService : Service() {
         val awake = pm?.isInteractive ?: true
         val powerSave = (pm?.isPowerSaveMode ?: false) || eco
         return when {
-            powerSave && !awake -> 45000L
-            !awake -> 18000L
-            powerSave -> 20000L
-            else -> 6000L
+            powerSave && !awake -> 90000L
+            !awake -> 45000L
+            powerSave -> 40000L
+            else -> 15000L
         }
     }
 
@@ -221,17 +223,24 @@ class CallMonitorService : Service() {
         val username = prefs.getString(KEY_USERNAME, "") ?: ""
         if (username.isBlank()) return
 
+        val cycle = ++pollCycleCounter
         val nowMs = System.currentTimeMillis()
+        // 1. Incoming Calls: Check 1 lightweight doc (0 Firestore reads if quota paused)
         if (nowMs < quotaPausedUntilMs) {
             pollSupabaseCallsSafely(username)
         } else {
             val fbOk = pollFirestoreRingInbox(username)
             if (!fbOk) pollSupabaseCallsSafely(username)
         }
-        // Check unread 1:1 DM alerts via our lightweight /sb proxy in the same wake cycle (0 extra wakeups!)
-        pollFirestoreDmNotificationSafely(username)
-        pollSupabaseDmNotificationSafely(username)
-        pollFirestoreNotificationsSafely(username)
+        // 2. DMs: Direct Supabase REST FIRST (0 Firestore reads & 0 Vercel bandwidth!); fallback to Firestore ONLY if Supabase fails!
+        val sbDmOk = pollSupabaseDmNotificationSafely(username)
+        if (!sbDmOk && nowMs >= quotaPausedUntilMs) {
+            pollFirestoreDmNotificationSafely(username)
+        }
+        // 3. General Notifications: Check every 4th cycle (~60s awake / 3m asleep) with limit=4 (140x less Firestore reads!)
+        if (cycle % 4L == 1L && nowMs >= quotaPausedUntilMs) {
+            pollFirestoreNotificationsSafely(username)
+        }
     }
 
     private fun pollFirestoreRingInbox(username: String): Boolean {
@@ -331,7 +340,7 @@ class CallMonitorService : Service() {
         } catch (_: Exception) {}
     }
 
-    private fun pollSupabaseDmNotificationSafely(username: String) {
+    private fun pollSupabaseDmNotificationSafely(username: String): Boolean {
         try {
             val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
             val sbJwt = prefs.getString(KEY_SB_TOKEN, "")?.ifBlank { SB_PUB_KEY } ?: SB_PUB_KEY
@@ -343,35 +352,46 @@ class CallMonitorService : Service() {
                 initTs
             }
             val safeU = URLEncoder.encode(username.lowercase().trim(), "UTF-8")
-            val sbUrl = URL("$SB_PROXY_BASE/nexus_dms?to_user=eq.$safeU&created_at=gt.$lastNotifiedTs&order=created_at.desc&limit=5")
-            val c = (sbUrl.openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                setRequestProperty("apikey", SB_PUB_KEY)
-                setRequestProperty("Authorization", "Bearer $sbJwt")
-                connectTimeout = 5000
-                readTimeout = 5000
+            val qPath = "/nexus_dms?select=created_at,from_user,payload&to_user=eq.$safeU&created_at=gt.$lastNotifiedTs&order=created_at.desc&limit=3"
+            var code = -1
+            var body = ""
+            for (baseUrl in arrayOf(SB_DIRECT_BASE, SB_PROXY_BASE)) {
+                try {
+                    val c = (URL("$baseUrl$qPath").openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        setRequestProperty("apikey", SB_PUB_KEY)
+                        setRequestProperty("Authorization", "Bearer $sbJwt")
+                        connectTimeout = 4500
+                        readTimeout = 4500
+                    }
+                    try {
+                        code = c.responseCode
+                        if (code in 200..299) {
+                            body = c.inputStream.bufferedReader().use { it.readText() }
+                            break
+                        }
+                    } finally { c.disconnect() }
+                } catch (_: Exception) {}
             }
-            try {
-                if (c.responseCode !in 200..299) return
-                val body = c.inputStream.bufferedReader().use { it.readText() }
-                val arr = JSONArray(body)
-                if (arr.length() == 0) return
-                val row = arr.getJSONObject(0)
-                val createdAt = row.optLong("created_at", 0L)
-                if (createdAt <= lastNotifiedTs) return
-                prefs.edit().putLong(KEY_LAST_DM_TS, createdAt).apply()
-                val payload = row.optJSONObject("payload") ?: return
-                if (payload.optBoolean("seen", false) || payload.optBoolean("deleted", false)) return
-                val fromUser = row.optString("from_user", "")
-                val fromName = payload.optString("fromName", fromUser).ifBlank { fromUser }
-                val text = payload.optString("text", "").ifBlank {
-                    if (payload.optString("audioData", "").isNotBlank()) "🎤 Voice Note"
-                    else if (payload.optString("imgUrl", "").isNotBlank()) "📷 Photo"
-                    else "New message on Nexus"
-                }
-                showDmNotification(fromUser, fromName, text)
-            } finally { c.disconnect() }
-        } catch (_: Exception) {}
+            if (code !in 200..299) return false
+            val arr = JSONArray(body)
+            if (arr.length() == 0) return true
+            val row = arr.getJSONObject(0)
+            val createdAt = row.optLong("created_at", 0L)
+            if (createdAt <= lastNotifiedTs) return true
+            prefs.edit().putLong(KEY_LAST_DM_TS, createdAt).apply()
+            val payload = row.optJSONObject("payload") ?: return true
+            if (payload.optBoolean("seen", false) || payload.optBoolean("deleted", false)) return true
+            val fromUser = row.optString("from_user", "")
+            val fromName = payload.optString("fromName", fromUser).ifBlank { fromUser }
+            val text = payload.optString("text", "").ifBlank {
+                if (payload.optString("audioData", "").isNotBlank()) "🎤 Voice Note"
+                else if (payload.optString("imgUrl", "").isNotBlank()) "📷 Photo"
+                else "New message on Nexus"
+            }
+            showDmNotification(fromUser, fromName, text)
+            return true
+        } catch (_: Exception) { return false }
     }
 
     private fun readFirestoreTimestamp(fields: JSONObject, key: String): Long {
@@ -401,7 +421,7 @@ class CallMonitorService : Service() {
                     .put("op", "EQUAL")
                     .put("value", JSONObject().put("stringValue", username.lowercase().trim()))
                 ))
-                .put("limit", 30)
+                .put("limit", 4)
             )
             val c = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
@@ -467,7 +487,7 @@ class CallMonitorService : Service() {
                     .put("op", "EQUAL")
                     .put("value", JSONObject().put("stringValue", username.lowercase().trim()))
                 ))
-                .put("limit", 35)
+                .put("limit", 4)
             )
             val c = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"

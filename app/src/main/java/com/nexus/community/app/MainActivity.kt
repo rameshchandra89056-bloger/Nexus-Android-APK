@@ -470,7 +470,7 @@ class MainActivity : AppCompatActivity() {
         fun isNativeApp(): Boolean = true
 
         @JavascriptInterface
-        fun getAppVersion(): String = "1.7.2"
+        fun getAppVersion(): String = "1.7.3"
 
         @JavascriptInterface
         fun setMediaActive(active: Boolean) {
