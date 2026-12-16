@@ -108,7 +108,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
 
         val container = FrameLayout(this).apply {
-            setBackgroundColor(Color.parseColor("#F8FAFC"))
+            setBackgroundColor(Color.parseColor("#050816"))
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -156,7 +156,16 @@ class MainActivity : AppCompatActivity() {
         setIntent(intent)
         val url = extractTargetUrl(intent)
         if (!url.isNullOrBlank()) {
-            webView.loadUrl(url)
+            val cur = webView.url ?: ""
+            if (cur.startsWith(HOME_URL) && url.startsWith(HOME_URL)) {
+                val safeJsUrl = org.json.JSONObject.quote(url)
+                webView.evaluateJavascript(
+                    "(function(){if(window.__nxHandleNativeDeepLink&&window.__nxHandleNativeDeepLink($safeJsUrl))return;window.location.href=$safeJsUrl;})();",
+                    null
+                )
+            } else {
+                webView.loadUrl(url)
+            }
         }
     }
 
@@ -450,7 +459,7 @@ class MainActivity : AppCompatActivity() {
         fun isNativeApp(): Boolean = true
 
         @JavascriptInterface
-        fun getAppVersion(): String = "1.6.7"
+        fun getAppVersion(): String = "1.6.8"
 
         @JavascriptInterface
         fun setMediaActive(active: Boolean) {
@@ -499,6 +508,11 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun showNotification(title: String, body: String) {
+            showNotificationWithUrl(title, body, "/")
+        }
+
+        @JavascriptInterface
+        fun showNotificationWithUrl(title: String, body: String, targetPath: String) {
             try {
                 val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -512,8 +526,10 @@ class MainActivity : AppCompatActivity() {
                     }
                     nm.createNotificationChannel(ch)
                 }
+                val resolvedUrl = if (targetPath.startsWith("https://")) targetPath else (HOME_URL + if (targetPath.startsWith("/")) targetPath else "/$targetPath")
                 val openIntent = Intent(applicationContext, MainActivity::class.java).apply {
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    putExtra("openUrl", resolvedUrl)
                 }
                 val pi = PendingIntent.getActivity(
                     applicationContext,

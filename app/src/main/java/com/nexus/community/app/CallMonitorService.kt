@@ -506,7 +506,8 @@ class CallMonitorService : Service() {
     private fun showDmNotification(fromUser: String, fromName: String, bodyText: String) {
         val openIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            putExtra("openUrl", "${MainActivity.HOME_URL}/dm/${URLEncoder.encode(fromUser, "UTF-8")}")
+            val seedQs = "?nx_seed_from=${URLEncoder.encode(fromUser, "UTF-8")}&nx_seed_name=${URLEncoder.encode(fromName, "UTF-8")}&nx_seed_msg=${URLEncoder.encode(bodyText.take(140), "UTF-8")}"
+            putExtra("openUrl", "${MainActivity.HOME_URL}/dm/${URLEncoder.encode(fromUser, "UTF-8")}$seedQs")
         }
         val pi = PendingIntent.getActivity(
             this,
