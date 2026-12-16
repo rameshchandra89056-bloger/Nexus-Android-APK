@@ -237,28 +237,63 @@ class IncomingCallActivity : AppCompatActivity() {
 
     private fun startAutoDismissWatcher() {
         if (callDocId.isBlank()) return
+        val startedAt = System.currentTimeMillis()
         statusPoller = Executors.newSingleThreadScheduledExecutor()
         statusPoller?.scheduleWithFixedDelay({
             try {
-                val u = URL("${CallMonitorService.FIRESTORE_BASE}/nexus_calls/$callDocId")
-                val c = (u.openConnection() as HttpURLConnection).apply {
-                    requestMethod = "GET"
-                    connectTimeout = 4000
-                    readTimeout = 4000
+                if (System.currentTimeMillis() - startedAt > 42000L) {
+                    runOnUiThread {
+                        stopRingAndVibration()
+                        finish()
+                    }
+                    return@scheduleWithFixedDelay
                 }
-                if (c.responseCode in 200..299) {
-                    val txt = c.inputStream.bufferedReader().use { it.readText() }
-                    val st = JSONObject(txt).optJSONObject("fields")?.optJSONObject("status")?.optString("stringValue", "") ?: ""
-                    if (st == "ended" || st == "declined" || st == "connected") {
-                        runOnUiThread {
-                            stopRingAndVibration()
-                            finish()
+                var dismissed = false
+                try {
+                    val u = URL("${CallMonitorService.FIRESTORE_BASE}/nexus_calls/$callDocId")
+                    val c = (u.openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        connectTimeout = 4000
+                        readTimeout = 4000
+                    }
+                    try {
+                        if (c.responseCode in 200..299) {
+                            val txt = c.inputStream.bufferedReader().use { it.readText() }
+                            val st = JSONObject(txt).optJSONObject("fields")?.optJSONObject("status")?.optString("stringValue", "") ?: ""
+                            if (st == "ended" || st == "declined" || st == "connected") dismissed = true
                         }
+                    } finally { c.disconnect() }
+                } catch (_: Exception) {}
+                if (!dismissed) {
+                    try {
+                        val encId = java.net.URLEncoder.encode(callDocId, "UTF-8")
+                        val sbUrl = URL("${CallMonitorService.SB_PROXY_BASE}/nexus_calls_sb?id=eq.$encId&select=status&limit=1")
+                        val c2 = (sbUrl.openConnection() as HttpURLConnection).apply {
+                            requestMethod = "GET"
+                            setRequestProperty("apikey", CallMonitorService.SB_PUB_KEY)
+                            val sbJwt = getSharedPreferences(CallMonitorService.PREFS_NAME, MODE_PRIVATE).getString(CallMonitorService.KEY_SB_TOKEN, "") ?: ""
+                            if (sbJwt.isNotBlank()) setRequestProperty("Authorization", "Bearer $sbJwt")
+                            connectTimeout = 4000
+                            readTimeout = 4000
+                        }
+                        try {
+                            if (c2.responseCode in 200..299) {
+                                val arr = org.json.JSONArray(c2.inputStream.bufferedReader().use { it.readText() })
+                                if (arr.length() > 0) {
+                                    val st2 = arr.getJSONObject(0).optString("status", "")
+                                    if (st2 == "ended" || st2 == "declined" || st2 == "connected") dismissed = true
+                                }
+                            }
+                        } finally { c2.disconnect() }
+                    } catch (_: Exception) {}
+                }
+                if (dismissed) {
+                    runOnUiThread {
+                        stopRingAndVibration()
+                        finish()
                     }
                 }
-                c.disconnect()
-            } catch (_: Exception) {
-            }
+            } catch (_: Exception) {}
         }, 2, 2, TimeUnit.SECONDS)
     }
 

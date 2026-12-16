@@ -40,7 +40,7 @@ class CallMonitorService : Service() {
     companion object {
         const val CHANNEL_BG = "nexus_bg_service"
         const val CHANNEL_CALL = "nexus_incoming_call_v140"
-        const val CHANNEL_DM = "nexus_dm_alerts_v159"
+        const val CHANNEL_DM = "nexus_dm_alerts_v172"
         const val NOTIF_BG_ID = 1001
         const val NOTIF_CALL_ID = 2002
         const val NOTIF_DM_ID = 3003
@@ -595,10 +595,18 @@ class CallMonitorService : Service() {
             }
             nm.createNotificationChannel(bgCh)
 
-            val dmCh = NotificationChannel(CHANNEL_DM, "Nexus Messages", NotificationManager.IMPORTANCE_HIGH).apply {
+            val dmCh = NotificationChannel(CHANNEL_DM, "Nexus Messages & Alerts", NotificationManager.IMPORTANCE_HIGH).apply {
                 enableVibration(true)
+                vibrationPattern = longArrayOf(0, 180, 90, 180)
                 enableLights(true)
+                setShowBadge(true)
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                val sndUri = android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION)
+                val attrs = android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION_COMMUNICATION_INSTANT)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+                setSound(sndUri, attrs)
             }
             nm.createNotificationChannel(dmCh)
 
