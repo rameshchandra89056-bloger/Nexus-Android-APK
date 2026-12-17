@@ -64,6 +64,7 @@ class CallMonitorService : Service() {
 
         @Volatile var lastAlertedCallId: String = ""
         @Volatile var quotaPausedUntilMs: Long = 0L
+        @Volatile var sbQuotaPausedUntilMs: Long = 0L
         @Volatile var activeInstance: CallMonitorService? = null
         @Volatile var pollCycleCounter: Long = 0L
 
@@ -277,10 +278,10 @@ class CallMonitorService : Service() {
         val awake = pm?.isInteractive ?: true
         val powerSave = (pm?.isPowerSaveMode ?: false) || eco
         return when {
-            powerSave && !awake -> 90000L
-            !awake -> 45000L
-            powerSave -> 40000L
-            else -> 15000L
+            powerSave && !awake -> 120000L
+            !awake -> 60000L
+            powerSave -> 50000L
+            else -> 25000L
         }
     }
 
@@ -334,6 +335,7 @@ class CallMonitorService : Service() {
     }
 
     private fun pollSupabaseGroupNotificationSafely(username: String): Boolean {
+        if (System.currentTimeMillis() < sbQuotaPausedUntilMs) return false
         try {
             val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
             val myClean = username.lowercase().trim()
@@ -366,6 +368,7 @@ class CallMonitorService : Service() {
                     } finally { c.disconnect() }
                 } catch (_: Exception) {}
             }
+            if (code == 402 || code == 403 || code == 429) { sbQuotaPausedUntilMs = System.currentTimeMillis() + 900000L; return false }
             if (code !in 200..299) return false
             val arr = JSONArray(body)
             if (arr.length() == 0) return true
@@ -595,6 +598,7 @@ class CallMonitorService : Service() {
     }
 
     private fun pollSupabaseDmNotificationSafely(username: String): Boolean {
+        if (System.currentTimeMillis() < sbQuotaPausedUntilMs) return false
         try {
             val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
             val sbJwt = prefs.getString(KEY_SB_TOKEN, "")?.ifBlank { SB_PUB_KEY } ?: SB_PUB_KEY
@@ -627,6 +631,7 @@ class CallMonitorService : Service() {
                     } finally { c.disconnect() }
                 } catch (_: Exception) {}
             }
+            if (code == 402 || code == 403 || code == 429) { sbQuotaPausedUntilMs = System.currentTimeMillis() + 900000L; return false }
             if (code !in 200..299) return false
             val arr = JSONArray(body)
             if (arr.length() == 0) return true

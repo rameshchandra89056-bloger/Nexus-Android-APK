@@ -138,6 +138,13 @@ class MainActivity : AppCompatActivity() {
 
         checkBiometricAppLockIfEnabled()
         val initialUrl = extractTargetUrl(intent) ?: HOME_URL
+        // v1.8.0 ZERO-RECONNECT-SCREEN BOOT: If network is offline/weak on launch, open cached app immediately!
+        val cmInit = try { getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager } catch (_: Exception) { null }
+        val netCaps = try { cmInit?.getNetworkCapabilities(cmInit.activeNetwork) } catch (_: Exception) { null }
+        val isNetUp = netCaps?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        if (!isNetUp) {
+            webView.settings.cacheMode = WebSettings.LOAD_CACHE_ELSE_NETWORK
+        }
         webView.loadUrl(initialUrl)
     }
 
@@ -286,8 +293,14 @@ class MainActivity : AppCompatActivity() {
                 return false
             }
 
+            private var hasLoadedAppOnce = false
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
+                if (url != null && url.startsWith(HOME_URL)) {
+                    hasLoadedAppOnce = true
+                    mainFrameRetryCount = 0
+                    try { view?.settings?.cacheMode = WebSettings.LOAD_DEFAULT } catch (_: Exception) {}
+                }
                 webView.evaluateJavascript("window.__nxSyncNativeAndroidUser && window.__nxSyncNativeAndroidUser();", null)
             }
 
@@ -299,6 +312,8 @@ class MainActivity : AppCompatActivity() {
             ) {
                 super.onReceivedError(view, request, error)
                 if (request?.isForMainFrame != true) return
+                // v1.8.0 CRITICAL FIX: NEVER wipe an already-loaded Nexus screen on slow 4G hiccup!
+                if (hasLoadedAppOnce) return
                 val code = error?.errorCode ?: 0
                 if (code == ERROR_UNKNOWN || code == ERROR_REDIRECT_LOOP) return
                 if (mainFrameRetryCount < 3) {
@@ -307,13 +322,13 @@ class MainActivity : AppCompatActivity() {
                         try {
                             view.settings.cacheMode = WebSettings.LOAD_CACHE_ELSE_NETWORK
                             view.loadUrl(HOME_URL)
-                            view.postDelayed({ view.settings.cacheMode = WebSettings.LOAD_DEFAULT }, 4000)
+                            view.postDelayed({ view.settings.cacheMode = WebSettings.LOAD_DEFAULT }, 5000)
                         } catch (_: Exception) {}
-                    }, 1200L * mainFrameRetryCount)
+                    }, if (mainFrameRetryCount == 1) 250L else 1200L * mainFrameRetryCount)
                     return
                 }
                 mainFrameRetryCount = 0
-                val autoHealHtml = "<!DOCTYPE html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'></head><body style='margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f8fafc;color:#0f172a;font-family:system-ui,sans-serif;text-align:center;padding:24px;'><div><div style='width:38px;height:38px;border:3px solid #cbd5e1;border-top-color:#10b981;border-radius:50%;margin:0 auto 12px;animation:s .8s linear infinite;'></div><style>@keyframes s{to{transform:rotate(360deg)}}</style><div style='font-size:15px;font-weight:800;margin-bottom:4px;'>Loading Nexus...</div><div style='font-size:12px;color:#64748b;'>Auto-reconnecting silently</div></div><script>setTimeout(function(){location.replace('$HOME_URL');},2500);window.addEventListener('online',function(){location.replace('$HOME_URL');});</script></body></html>"
+                val autoHealHtml = "<!DOCTYPE html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'></head><body style='margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f8fafc;color:#0f172a;font-family:system-ui,sans-serif;text-align:center;padding:24px;'><div><div style='width:38px;height:38px;border:3px solid #cbd5e1;border-top-color:#10b981;border-radius:50%;margin:0 auto 12px;animation:s .8s linear infinite;'></div><style>@keyframes s{to{transform:rotate(360deg)}}</style><div style='font-size:15px;font-weight:800;margin-bottom:4px;'>Loading Nexus...</div><div style='font-size:12px;color:#64748b;'>Slow network — auto-opening cached app</div></div><script>setTimeout(function(){location.replace('$HOME_URL');},2200);window.addEventListener('online',function(){location.replace('$HOME_URL');});</script></body></html>"
                 view?.loadDataWithBaseURL(HOME_URL, autoHealHtml, "text/html", "UTF-8", null)
             }
 
