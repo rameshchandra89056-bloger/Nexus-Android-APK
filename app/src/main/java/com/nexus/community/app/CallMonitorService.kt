@@ -368,7 +368,7 @@ class CallMonitorService : Service() {
                     } finally { c.disconnect() }
                 } catch (_: Exception) {}
             }
-            if (code == 402 || code == 403 || code == 429) { sbQuotaPausedUntilMs = System.currentTimeMillis() + 900000L; return false }
+            if (code == 402 || code == 403 || code == 429 || code == 503 || code == 544) { sbQuotaPausedUntilMs = System.currentTimeMillis() + 900000L; return false }
             if (code !in 200..299) return false
             val arr = JSONArray(body)
             if (arr.length() == 0) return true
@@ -631,7 +631,7 @@ class CallMonitorService : Service() {
                     } finally { c.disconnect() }
                 } catch (_: Exception) {}
             }
-            if (code == 402 || code == 403 || code == 429) { sbQuotaPausedUntilMs = System.currentTimeMillis() + 900000L; return false }
+            if (code == 402 || code == 403 || code == 429 || code == 503 || code == 544) { sbQuotaPausedUntilMs = System.currentTimeMillis() + 900000L; return false }
             if (code !in 200..299) return false
             val arr = JSONArray(body)
             if (arr.length() == 0) return true
