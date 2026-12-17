@@ -56,6 +56,7 @@ class CallMonitorService : Service() {
         const val KEY_LAST_DM_TS = "last_notified_dm_ts"
         const val KEY_LAST_GRP_TS = "last_notified_grp_ts"
         const val KEY_LAST_NTF_TS = "last_notified_ntf_ts"
+        const val KEY_LAST_POST_TS = "last_notified_post_ts"
         const val FIRESTORE_BASE = "https://firestore.googleapis.com/v1/projects/nexus-community-bf99c/databases/(default)/documents"
         const val SB_DIRECT_BASE = "https://fegmtyoxijvktoxtealo.supabase.co/rest/v1"
         const val SB_PROXY_BASE = "https://nexus-community01.vercel.app/sb/rest/v1"
@@ -322,9 +323,13 @@ class CallMonitorService : Service() {
                 pollFirestoreGroupNotificationSafely(username)
             }
         }
-        // 4. General Notifications (Likes, Follows, Mentions, Official): Check every 3rd cycle
-        if (cycle % 3L == 1L && nowMs >= quotaPausedUntilMs) {
+        // 4. General Notifications (Likes, Follows, Story Mentions, Official): Check every 2nd cycle
+        if (cycle % 2L == 1L && nowMs >= quotaPausedUntilMs) {
             pollFirestoreNotificationsSafely(username)
+        }
+        // 5. New Community Posts Lock-Screen Alert: Check every 4th cycle
+        if (cycle % 4L == 0L && nowMs >= quotaPausedUntilMs) {
+            pollFirestoreNewPostsSafely(username)
         }
     }
 
@@ -668,7 +673,7 @@ class CallMonitorService : Service() {
                     .put("op", "EQUAL")
                     .put("value", JSONObject().put("stringValue", username.lowercase().trim()))
                 ))
-                .put("limit", 2)
+                .put("limit", 12)
             )
             val c = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
@@ -715,6 +720,81 @@ class CallMonitorService : Service() {
         } catch (_: Exception) {}
     }
 
+    private fun pollFirestoreNewPostsSafely(username: String) {
+        if (System.currentTimeMillis() < quotaPausedUntilMs) return
+        try {
+            val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+            val myClean = username.lowercase().trim()
+            val lastPostTs = if (prefs.contains(KEY_LAST_POST_TS)) {
+                prefs.getLong(KEY_LAST_POST_TS, System.currentTimeMillis() - 120000L)
+            } else {
+                val initTs = System.currentTimeMillis() - 120000L
+                prefs.edit().putLong(KEY_LAST_POST_TS, initTs).apply()
+                initTs
+            }
+            val url = URL("$FIRESTORE_BASE:runQuery")
+            val bodyJson = JSONObject().put("structuredQuery", JSONObject()
+                .put("from", JSONArray().put(JSONObject().put("collectionId", "nexus_real_posts")))
+                .put("orderBy", JSONArray().put(JSONObject()
+                    .put("field", JSONObject().put("fieldPath", "createdAt"))
+                    .put("direction", "DESCENDING")
+                ))
+                .put("limit", 3)
+            )
+            val c = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                connectTimeout = 5000
+                readTimeout = 5000
+            }
+            try {
+                OutputStreamWriter(c.outputStream).use { it.write(bodyJson.toString()) }
+                val code = c.responseCode
+                if (code == 429 || code == 403) { quotaPausedUntilMs = System.currentTimeMillis() + 15L * 60L * 1000L; return }
+                if (code !in 200..299) return
+                val arr = JSONArray(c.inputStream.bufferedReader().use { it.readText() })
+                var maxTs = lastPostTs
+                var bestAuthor = ""
+                var bestBody = ""
+                for (i in 0 until arr.length()) {
+                    val fields = arr.optJSONObject(i)?.optJSONObject("document")?.optJSONObject("fields") ?: continue
+                    val u = (fields.optJSONObject("username")?.optString("stringValue", "") ?: "").lowercase().trim()
+                    if (u.isBlank() || u == myClean) continue
+                    val aud = fields.optJSONObject("audience")?.optString("stringValue", "public") ?: "public"
+                    if (aud == "close_friends") continue
+                    val ts = readFirestoreTimestamp(fields, "createdAt")
+                    if (ts > maxTs) {
+                        maxTs = ts
+                        bestAuthor = fields.optJSONObject("author")?.optString("stringValue", u)?.ifBlank { u } ?: u
+                        val rawC = fields.optJSONObject("content")?.optString("stringValue", "") ?: ""
+                        bestBody = rawC.ifBlank { "Shared a new post on Nexus" }
+                    }
+                }
+                if (maxTs > lastPostTs && bestAuthor.isNotBlank()) {
+                    prefs.edit().putLong(KEY_LAST_POST_TS, maxTs).apply()
+                    val openIntent = Intent(this, MainActivity::class.java).apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                        putExtra("openUrl", "${MainActivity.HOME_URL}/home")
+                    }
+                    val pi = PendingIntent.getActivity(this, 6101, openIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                    val notif = NotificationCompat.Builder(this, CHANNEL_DM)
+                        .setSmallIcon(R.mipmap.ic_launcher)
+                        .setContentTitle("$bestAuthor posted on Nexus")
+                        .setContentText(bestBody.take(120))
+                        .setStyle(NotificationCompat.BigTextStyle().bigText(bestBody.take(240)))
+                        .setDefaults(NotificationCompat.DEFAULT_ALL)
+                        .setPriority(NotificationCompat.PRIORITY_HIGH)
+                        .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                        .setAutoCancel(true)
+                        .setContentIntent(pi)
+                        .build()
+                    (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIF_GRP_ID + 99, notif)
+                }
+            } finally { c.disconnect() }
+        } catch (_: Exception) {}
+    }
+
     private fun pollFirestoreNotificationsSafely(username: String) {
         if (System.currentTimeMillis() < quotaPausedUntilMs) return
         try {
@@ -734,7 +814,7 @@ class CallMonitorService : Service() {
                     .put("op", "EQUAL")
                     .put("value", JSONObject().put("stringValue", username.lowercase().trim()))
                 ))
-                .put("limit", 4)
+                .put("limit", 18)
             )
             val c = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
