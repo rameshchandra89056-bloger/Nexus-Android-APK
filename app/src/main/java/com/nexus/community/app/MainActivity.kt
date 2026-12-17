@@ -291,16 +291,30 @@ class MainActivity : AppCompatActivity() {
                 webView.evaluateJavascript("window.__nxSyncNativeAndroidUser && window.__nxSyncNativeAndroidUser();", null)
             }
 
+            private var mainFrameRetryCount = 0
             override fun onReceivedError(
                 view: WebView?,
                 request: WebResourceRequest?,
                 error: WebResourceError?
             ) {
                 super.onReceivedError(view, request, error)
-                if (request?.isForMainFrame == true) {
-                    val offlineHtml = "<!DOCTYPE html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'></head><body style='margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f8fafc;color:#0f172a;font-family:system-ui,sans-serif;text-align:center;padding:24px;'><div><h2 style='margin:0 0 6px;'>Reconnecting to Nexus...</h2><p style='color:#475569;font-size:14px;margin:0 0 18px;'>Network slow ya offline hai — button dabate hi wapas load ho jayega.</p><button onclick=\"location.href='$HOME_URL'\" style='padding:12px 24px;border-radius:12px;background:#10b981;color:#020617;border:none;font-weight:900;font-size:14px;'>Retry Nexus</button></div></body></html>"
-                    view?.loadDataWithBaseURL(HOME_URL, offlineHtml, "text/html", "UTF-8", null)
+                if (request?.isForMainFrame != true) return
+                val code = error?.errorCode ?: 0
+                if (code == ERROR_UNKNOWN || code == ERROR_REDIRECT_LOOP) return
+                if (mainFrameRetryCount < 3) {
+                    mainFrameRetryCount++
+                    view?.postDelayed({
+                        try {
+                            view.settings.cacheMode = WebSettings.LOAD_CACHE_ELSE_NETWORK
+                            view.loadUrl(HOME_URL)
+                            view.postDelayed({ view.settings.cacheMode = WebSettings.LOAD_DEFAULT }, 4000)
+                        } catch (_: Exception) {}
+                    }, 1200L * mainFrameRetryCount)
+                    return
                 }
+                mainFrameRetryCount = 0
+                val autoHealHtml = "<!DOCTYPE html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'></head><body style='margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f8fafc;color:#0f172a;font-family:system-ui,sans-serif;text-align:center;padding:24px;'><div><div style='width:38px;height:38px;border:3px solid #cbd5e1;border-top-color:#10b981;border-radius:50%;margin:0 auto 12px;animation:s .8s linear infinite;'></div><style>@keyframes s{to{transform:rotate(360deg)}}</style><div style='font-size:15px;font-weight:800;margin-bottom:4px;'>Loading Nexus...</div><div style='font-size:12px;color:#64748b;'>Auto-reconnecting silently</div></div><script>setTimeout(function(){location.replace('$HOME_URL');},2500);window.addEventListener('online',function(){location.replace('$HOME_URL');});</script></body></html>"
+                view?.loadDataWithBaseURL(HOME_URL, autoHealHtml, "text/html", "UTF-8", null)
             }
 
             override fun onRenderProcessGone(
