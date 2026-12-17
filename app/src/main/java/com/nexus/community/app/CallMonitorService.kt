@@ -345,7 +345,7 @@ class CallMonitorService : Service() {
                 prefs.edit().putLong(KEY_LAST_GRP_TS, initTs).apply()
                 initTs
             }
-            val qPath = "/nexus_group_msgs?select=created_at,room_id,payload&created_at=gt.$lastGrpTs&order=created_at.desc&limit=3"
+            val qPath = "/nexus_group_msgs?select=created_at,room_id,payload&room_id=not.in.(__nexus_follows__,__nexus_presence__,__nexus_official_stories__)&created_at=gt.$lastGrpTs&order=created_at.desc&limit=10"
             var code = -1
             var body = ""
             for (baseUrl in arrayOf(SB_DIRECT_BASE, SB_PROXY_BASE)) {
@@ -376,7 +376,7 @@ class CallMonitorService : Service() {
             for (i in 0 until arr.length()) {
                 val row = arr.optJSONObject(i) ?: continue
                 val roomId = row.optString("room_id", "")
-                if (roomId.startsWith("__nexus_")) continue
+                if (roomId.isBlank() || roomId.startsWith("__")) continue
                 val createdAt = row.optLong("created_at", 0L)
                 val payload = row.optJSONObject("payload") ?: continue
                 if (payload.optBoolean("deleted", false)) continue
@@ -389,7 +389,9 @@ class CallMonitorService : Service() {
                     val rawTxt = payload.optString("text", "")
                     bestText = rawTxt.ifBlank {
                         if (payload.optString("audioData", "").isNotBlank()) "🎤 Voice Note"
+                        else if (payload.optString("videoUrl", "").isNotBlank()) "🎬 Video"
                         else if (payload.optString("imgUrl", "").isNotBlank()) "📷 Photo"
+                        else if (payload.optJSONObject("sticker") != null) "✨ Sticker"
                         else "New group message"
                     }
                 }
