@@ -317,10 +317,10 @@ class CallMonitorService : Service() {
         if (nowMs >= quotaPausedUntilMs && (!sbDmOk || cycle % 2L == 1L)) {
             pollFirestoreDmNotificationSafely(username)
         }
-        // 3. Group Chat Lock-Screen Alerts: Check Supabase + Firestore every 2nd cycle!
+        // 3. Group Chat Lock-Screen Alerts: Check BOTH Supabase & Firestore cleanly (Single-Active Cloud safe!)
         if (cycle % 2L == 0L) {
-            val sbGrpOk = pollSupabaseGroupNotificationSafely(username)
-            if (!sbGrpOk && nowMs >= quotaPausedUntilMs) {
+            pollSupabaseGroupNotificationSafely(username)
+            if (nowMs >= quotaPausedUntilMs) {
                 pollFirestoreGroupNotificationSafely(username)
             }
         }
@@ -328,8 +328,8 @@ class CallMonitorService : Service() {
         if (cycle % 2L == 1L && nowMs >= quotaPausedUntilMs) {
             pollFirestoreNotificationsSafely(username)
         }
-        // 5. New Community Posts Lock-Screen Alert: Check every 4th cycle
-        if (cycle % 4L == 0L && nowMs >= quotaPausedUntilMs) {
+        // 5. New Community Posts Lock-Screen Alert: Check every 2nd cycle so new posts notify fast!
+        if (cycle % 2L == 0L && nowMs >= quotaPausedUntilMs) {
             pollFirestoreNewPostsSafely(username)
         }
     }
