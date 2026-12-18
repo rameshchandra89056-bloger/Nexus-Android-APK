@@ -67,6 +67,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private lateinit var webView: NexusRichWebView
+    private var nativeSplashOverlay: FrameLayout? = null
+    private var pageCommittedVisible: Boolean = false
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var pendingWebRtcPermission: PermissionRequest? = null
 
@@ -136,6 +138,65 @@ class MainActivity : AppCompatActivity() {
             )
         }
         container.addView(webView)
+
+        // v1.8.6 INSTANT 0ms NATIVE NEXUS SPLASH (ZERO BLANK WHITE SCREEN WHILE WEBVIEW BOOTS!)
+        val splash = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#F8FAFC"))
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            val col = android.widget.LinearLayout(this@MainActivity).apply {
+                orientation = android.widget.LinearLayout.VERTICAL
+                gravity = android.view.Gravity.CENTER
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    android.view.Gravity.CENTER
+                )
+            }
+            val badge = android.widget.TextView(this@MainActivity).apply {
+                text = "N"
+                textSize = 30f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                setTextColor(Color.parseColor("#34D399"))
+                gravity = android.view.Gravity.CENTER
+                val gd = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(Color.parseColor("#090D16"))
+                    cornerRadius = 42f
+                    setStroke(5, Color.parseColor("#10B981"))
+                }
+                background = gd
+                val sz = (66 * resources.displayMetrics.density).toInt()
+                layoutParams = android.widget.LinearLayout.LayoutParams(sz, sz)
+            }
+            val lbl = android.widget.TextView(this@MainActivity).apply {
+                text = "Nexus"
+                textSize = 18f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                setTextColor(Color.parseColor("#0F172A"))
+                gravity = android.view.Gravity.CENTER
+                val lp = android.widget.LinearLayout.LayoutParams(
+                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+                lp.topMargin = (10 * resources.displayMetrics.density).toInt()
+                layoutParams = lp
+            }
+            val bar = android.widget.ProgressBar(this@MainActivity).apply {
+                isIndeterminate = true
+                val sz = (24 * resources.displayMetrics.density).toInt()
+                val lp = android.widget.LinearLayout.LayoutParams(sz, sz)
+                lp.topMargin = (14 * resources.displayMetrics.density).toInt()
+                layoutParams = lp
+            }
+            col.addView(badge)
+            col.addView(lbl)
+            col.addView(bar)
+            addView(col)
+        }
+        nativeSplashOverlay = splash
+        container.addView(splash)
         setContentView(container)
 
         configureWebView()
@@ -144,14 +205,42 @@ class MainActivity : AppCompatActivity() {
 
         checkBiometricAppLockIfEnabled()
         val initialUrl = extractTargetUrl(intent) ?: HOME_URL
-        // v1.8.0 ZERO-RECONNECT-SCREEN BOOT: If network is offline/weak on launch, open cached app immediately!
+        // v1.8.6 INSTANT CACHE-FIRST COLD BOOT (OPENS IMMEDIATELY EVEN ON 0.30 KB/s 5G!)
         val cmInit = try { getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager } catch (_: Exception) { null }
         val netCaps = try { cmInit?.getNetworkCapabilities(cmInit.activeNetwork) } catch (_: Exception) { null }
         val isNetUp = netCaps?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
-        if (!isNetUp) {
-            webView.settings.cacheMode = WebSettings.LOAD_CACHE_ELSE_NETWORK
-        }
+        webView.settings.cacheMode = WebSettings.LOAD_CACHE_ELSE_NETWORK
         webView.loadUrl(initialUrl)
+        // Safety fallback: if stalled network prevents commit in 2.2s, force instant cache reload & fade splash smoothly
+        webView.postDelayed({
+            if (!pageCommittedVisible) {
+                try {
+                    webView.stopLoading()
+                    webView.settings.cacheMode = WebSettings.LOAD_CACHE_ELSE_NETWORK
+                    webView.loadUrl(initialUrl)
+                } catch (_: Exception) {}
+            }
+        }, 2200L)
+        webView.postDelayed({ dismissNativeSplash() }, 3800L)
+        if (isNetUp) {
+            webView.postDelayed({
+                try { webView.settings.cacheMode = WebSettings.LOAD_DEFAULT } catch (_: Exception) {}
+            }, 4500L)
+        }
+    }
+
+    private fun dismissNativeSplash() {
+        val sp = nativeSplashOverlay ?: return
+        nativeSplashOverlay = null
+        runOnUiThread {
+            try {
+                sp.animate().alpha(0f).setDuration(180L).withEndAction {
+                    try { (sp.parent as? ViewGroup)?.removeView(sp) } catch (_: Exception) {}
+                }.start()
+            } catch (_: Exception) {
+                try { (sp.parent as? ViewGroup)?.removeView(sp) } catch (_: Exception) {}
+            }
+        }
     }
 
     private fun extractTargetUrl(intent: Intent?): String? {
@@ -310,8 +399,15 @@ class MainActivity : AppCompatActivity() {
             }
 
             private var hasLoadedAppOnce = false
+            override fun onPageCommitVisible(view: WebView?, url: String?) {
+                super.onPageCommitVisible(view, url)
+                pageCommittedVisible = true
+                dismissNativeSplash()
+            }
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
+                pageCommittedVisible = true
+                dismissNativeSplash()
                 if (url != null && url.startsWith(HOME_URL)) {
                     hasLoadedAppOnce = true
                     mainFrameRetryCount = 0
