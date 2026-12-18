@@ -522,7 +522,32 @@ class MainActivity : AppCompatActivity() {
         fun isNativeApp(): Boolean = true
 
         @JavascriptInterface
-        fun getAppVersion(): String = "1.8.5"
+        fun getAppVersion(): String = "1.8.6"
+
+        @JavascriptInterface
+        fun areNotificationsEnabled(): Boolean {
+            return try {
+                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                val permOk = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                    ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+                permOk && nm.areNotificationsEnabled()
+            } catch (_: Exception) { true }
+        }
+
+        @JavascriptInterface
+        fun requestNotificationPermission() {
+            runOnUiThread {
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        runtimePermsLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+                    } else {
+                        openAppNotificationSettings()
+                    }
+                } catch (_: Exception) { openAppNotificationSettings() }
+            }
+        }
 
         @JavascriptInterface
         fun setMediaActive(active: Boolean) {
@@ -593,18 +618,8 @@ class MainActivity : AppCompatActivity() {
                     if (activeDmPartner.isNotBlank() && pLow.contains("/dm/$activeDmPartner")) return
                     if (activeGroupRoom.isNotBlank() && pLow.contains("/chat")) return
                 }
+                CallMonitorService.ensureChannels(applicationContext)
                 val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    val ch = NotificationChannel(
-                        CallMonitorService.CHANNEL_DM,
-                        "Nexus Messages",
-                        NotificationManager.IMPORTANCE_HIGH
-                    ).apply {
-                        enableVibration(true)
-                        lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
-                    }
-                    nm.createNotificationChannel(ch)
-                }
                 val resolvedUrl = if (targetPath.startsWith("https://")) targetPath else (HOME_URL + if (targetPath.startsWith("/")) targetPath else "/$targetPath")
                 val openIntent = Intent(applicationContext, MainActivity::class.java).apply {
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -617,10 +632,12 @@ class MainActivity : AppCompatActivity() {
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
                 val notif = NotificationCompat.Builder(applicationContext, CallMonitorService.CHANNEL_DM)
-                    .setSmallIcon(R.mipmap.ic_launcher)
+                    .setSmallIcon(R.drawable.ic_stat_nexus)
+                    .setColor(Color.parseColor("#10B981"))
                     .setContentTitle(title.ifBlank { "Nexus Community" })
                     .setContentText(body.ifBlank { "New update on Nexus" })
                     .setStyle(NotificationCompat.BigTextStyle().bigText(body.ifBlank { "New update on Nexus" }))
+                    .setDefaults(NotificationCompat.DEFAULT_ALL)
                     .setPriority(NotificationCompat.PRIORITY_HIGH)
                     .setCategory(NotificationCompat.CATEGORY_MESSAGE)
                     .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)

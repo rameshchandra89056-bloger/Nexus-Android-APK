@@ -42,7 +42,7 @@ class CallMonitorService : Service() {
     companion object {
         const val CHANNEL_BG = "nexus_bg_service"
         const val CHANNEL_CALL = "nexus_incoming_call_v140"
-        const val CHANNEL_DM = "nexus_dm_alerts_v175"
+        const val CHANNEL_DM = "nexus_dm_alerts_v186"
         const val ACTION_DOZE_HEARTBEAT = "com.nexus.community.app.ACTION_DOZE_HEARTBEAT"
         const val ACTION_RESTART_MONITOR = "com.nexus.community.app.ACTION_RESTART_MONITOR"
         const val NOTIF_BG_ID = 1001
@@ -137,6 +137,40 @@ class CallMonitorService : Service() {
                 val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                 nm.cancel(NOTIF_CALL_ID)
             } catch (_: Exception) {}
+        }
+
+        fun ensureChannels(ctx: Context) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                val bgCh = NotificationChannel(CHANNEL_BG, "Nexus Eco Background Sync", NotificationManager.IMPORTANCE_MIN).apply {
+                    setShowBadge(false)
+                    setSound(null, null)
+                }
+                nm.createNotificationChannel(bgCh)
+
+                val dmCh = NotificationChannel(CHANNEL_DM, "Nexus Messages & Alerts", NotificationManager.IMPORTANCE_HIGH).apply {
+                    enableVibration(true)
+                    vibrationPattern = longArrayOf(0, 180, 90, 180)
+                    enableLights(true)
+                    lightColor = android.graphics.Color.parseColor("#10B981")
+                    setShowBadge(true)
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                    val sndUri = android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION)
+                    val attrs = android.media.AudioAttributes.Builder()
+                        .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION_COMMUNICATION_INSTANT)
+                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                    setSound(sndUri, attrs)
+                }
+                nm.createNotificationChannel(dmCh)
+
+                val callCh = NotificationChannel(CHANNEL_CALL, "Nexus Incoming Calls", NotificationManager.IMPORTANCE_HIGH).apply {
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                    enableVibration(true)
+                    vibrationPattern = longArrayOf(0, 450, 200, 450, 200, 450)
+                }
+                nm.createNotificationChannel(callCh)
+            }
         }
     }
 
@@ -239,6 +273,12 @@ class CallMonitorService : Service() {
         } catch (_: Exception) {}
     }
 
+    // v1.8.6 ANDROID 14/15/16 FGS 6-HOUR TIMEOUT HANDLER (Prevents OS crash/kill after 6h!)
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        scheduleFailsafeWakeAlarm(applicationContext, 20000L)
+        stopSelf()
+    }
+
     override fun onTaskRemoved(rootIntent: Intent?) {
         val u = getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getString(KEY_USERNAME, "") ?: ""
         if (u.isNotBlank()) {
@@ -333,19 +373,19 @@ class CallMonitorService : Service() {
         if (nowMs >= quotaPausedUntilMs) {
             pollFirestoreDmNotificationSafely(username)
         }
-        // 3. Group Chat Lock-Screen Alerts: Check BOTH Supabase & Firestore cleanly (Single-Active Cloud safe!)
-        if (cycle % 2L == 0L) {
+        // 3. Group Chat Lock-Screen Alerts: Check on cycle 1 immediately & every 2nd cycle!
+        if (cycle == 1L || cycle % 2L == 0L) {
             pollSupabaseGroupNotificationSafely(username)
             if (nowMs >= quotaPausedUntilMs) {
                 pollFirestoreGroupNotificationSafely(username)
             }
         }
-        // 4. General Notifications (Likes, Follows, Story Mentions, Official): Check every 2nd cycle
-        if (cycle % 2L == 1L && nowMs >= quotaPausedUntilMs) {
-            pollFirestoreNotificationsSafely(username)
+        // 4. General Notifications (Likes, Follows, Story Mentions, Official): Check cycle 1 & alternating!
+        if (cycle == 1L || cycle % 2L == 1L) {
+            if (nowMs >= quotaPausedUntilMs) pollFirestoreNotificationsSafely(username)
         }
-        // 5. New Community Posts Lock-Screen Alert: Check BOTH Supabase & Firestore every 2nd cycle!
-        if (cycle % 2L == 0L) {
+        // 5. New Community Posts Lock-Screen Alert: Check cycle 1 & alternating!
+        if (cycle == 1L || cycle % 2L == 0L) {
             pollSupabaseNewPostsSafely(username)
             if (nowMs >= quotaPausedUntilMs) {
                 pollFirestoreNewPostsSafely(username)
@@ -505,7 +545,8 @@ class CallMonitorService : Service() {
         )
         val roomLabel = roomId.replace("_", " ").replaceFirstChar { it.uppercase() }.ifBlank { "Nexus Group" }
         val notif = NotificationCompat.Builder(this, CHANNEL_DM)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_nexus)
+            .setColor(android.graphics.Color.parseColor("#10B981"))
             .setContentTitle(roomLabel)
             .setContentText("$senderName: ${bodyText.take(120)}")
             .setStyle(NotificationCompat.BigTextStyle().bigText("$senderName: ${bodyText.take(260)}"))
@@ -699,7 +740,7 @@ class CallMonitorService : Service() {
                     .put("op", "EQUAL")
                     .put("value", JSONObject().put("stringValue", username.lowercase().trim()))
                 ))
-                .put("limit", 24)
+                .put("limit", 40)
             )
             val c = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
@@ -807,7 +848,8 @@ class CallMonitorService : Service() {
                 }
                 val pi = PendingIntent.getActivity(this, 6102, openIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
                 val notif = NotificationCompat.Builder(this, CHANNEL_DM)
-                    .setSmallIcon(R.mipmap.ic_launcher)
+                    .setSmallIcon(R.drawable.ic_stat_nexus)
+            .setColor(android.graphics.Color.parseColor("#10B981"))
                     .setContentTitle("$bestAuthor posted on Nexus")
                     .setContentText(bestBody.take(120))
                     .setStyle(NotificationCompat.BigTextStyle().bigText(bestBody.take(240)))
@@ -881,7 +923,8 @@ class CallMonitorService : Service() {
                     }
                     val pi = PendingIntent.getActivity(this, 6101, openIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
                     val notif = NotificationCompat.Builder(this, CHANNEL_DM)
-                        .setSmallIcon(R.mipmap.ic_launcher)
+                        .setSmallIcon(R.drawable.ic_stat_nexus)
+            .setColor(android.graphics.Color.parseColor("#10B981"))
                         .setContentTitle("$bestAuthor posted on Nexus")
                         .setContentText(bestBody.take(120))
                         .setStyle(NotificationCompat.BigTextStyle().bigText(bestBody.take(240)))
@@ -974,7 +1017,8 @@ class CallMonitorService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val notif = NotificationCompat.Builder(this, CHANNEL_DM)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_nexus)
+            .setColor(android.graphics.Color.parseColor("#10B981"))
             .setContentTitle(fromName)
             .setContentText(bodyText.take(120))
             .setStyle(NotificationCompat.BigTextStyle().bigText(bodyText.take(260)))
@@ -1005,7 +1049,8 @@ class CallMonitorService : Service() {
         )
         val isVid = mode == "video" || mode == "screen"
         val notif = NotificationCompat.Builder(this, CHANNEL_CALL)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_nexus)
+            .setColor(android.graphics.Color.parseColor("#10B981"))
             .setContentTitle(if (isVid) "Nexus Video Call" else "Nexus Voice Call")
             .setContentText("$callerName (@$caller) is calling you...")
             .setPriority(NotificationCompat.PRIORITY_MAX)
@@ -1026,7 +1071,8 @@ class CallMonitorService : Service() {
         val openIntent = Intent(this, MainActivity::class.java)
         val pi = PendingIntent.getActivity(this, 0, openIntent, PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, CHANNEL_BG)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_nexus)
+            .setColor(android.graphics.Color.parseColor("#10B981"))
             .setContentTitle("Nexus Eco Sync")
             .setContentText("Low-battery mode • Lock-screen calls & DM alerts ready")
             .setPriority(NotificationCompat.PRIORITY_MIN)
@@ -1037,36 +1083,7 @@ class CallMonitorService : Service() {
     }
 
     private fun createChannels() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            val bgCh = NotificationChannel(CHANNEL_BG, "Nexus Eco Background Sync", NotificationManager.IMPORTANCE_MIN).apply {
-                setShowBadge(false)
-                setSound(null, null)
-            }
-            nm.createNotificationChannel(bgCh)
-
-            val dmCh = NotificationChannel(CHANNEL_DM, "Nexus Messages & Alerts", NotificationManager.IMPORTANCE_HIGH).apply {
-                enableVibration(true)
-                vibrationPattern = longArrayOf(0, 180, 90, 180)
-                enableLights(true)
-                setShowBadge(true)
-                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-                val sndUri = android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION)
-                val attrs = android.media.AudioAttributes.Builder()
-                    .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION_COMMUNICATION_INSTANT)
-                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build()
-                setSound(sndUri, attrs)
-            }
-            nm.createNotificationChannel(dmCh)
-
-            val callCh = NotificationChannel(CHANNEL_CALL, "Nexus Incoming Calls", NotificationManager.IMPORTANCE_HIGH).apply {
-                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-                enableVibration(true)
-                vibrationPattern = longArrayOf(0, 450, 200, 450, 200, 450)
-            }
-            nm.createNotificationChannel(callCh)
-        }
+        ensureChannels(this)
     }
 
     override fun onDestroy() {
