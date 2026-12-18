@@ -328,9 +328,12 @@ class CallMonitorService : Service() {
         if (cycle % 2L == 1L && nowMs >= quotaPausedUntilMs) {
             pollFirestoreNotificationsSafely(username)
         }
-        // 5. New Community Posts Lock-Screen Alert: Check every 2nd cycle so new posts notify fast!
-        if (cycle % 2L == 0L && nowMs >= quotaPausedUntilMs) {
-            pollFirestoreNewPostsSafely(username)
+        // 5. New Community Posts Lock-Screen Alert: Check BOTH Supabase & Firestore every 2nd cycle!
+        if (cycle % 2L == 0L) {
+            pollSupabaseNewPostsSafely(username)
+            if (nowMs >= quotaPausedUntilMs) {
+                pollFirestoreNewPostsSafely(username)
+            }
         }
     }
 
@@ -724,6 +727,82 @@ class CallMonitorService : Service() {
                     showDmNotification(bestFrom, bestName, bestText)
                 }
             } finally { c.disconnect() }
+        } catch (_: Exception) {}
+    }
+
+    private fun pollSupabaseNewPostsSafely(username: String) {
+        if (System.currentTimeMillis() < sbQuotaPausedUntilMs) return
+        try {
+            val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+            val myClean = username.lowercase().trim()
+            val lastPostTs = if (prefs.contains(KEY_LAST_POST_TS)) {
+                prefs.getLong(KEY_LAST_POST_TS, System.currentTimeMillis() - 120000L)
+            } else {
+                val initTs = System.currentTimeMillis() - 120000L
+                prefs.edit().putLong(KEY_LAST_POST_TS, initTs).apply()
+                initTs
+            }
+            val sbJwt = prefs.getString(KEY_SB_TOKEN, "")?.ifBlank { SB_PUB_KEY } ?: SB_PUB_KEY
+            val qPath = "/posts?select=author_username,author_name,content,created_at&order=created_at.desc&limit=3"
+            var body = ""
+            for (baseUrl in arrayOf(SB_DIRECT_BASE, SB_PROXY_BASE)) {
+                try {
+                    val c = (URL("$baseUrl$qPath").openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        setRequestProperty("apikey", SB_PUB_KEY)
+                        setRequestProperty("Authorization", "Bearer $sbJwt")
+                        connectTimeout = 4500
+                        readTimeout = 4500
+                    }
+                    try {
+                        val code = c.responseCode
+                        if (code == 402 || code == 429) { sbQuotaPausedUntilMs = System.currentTimeMillis() + 15L * 60L * 1000L; return }
+                        if (code in 200..299) {
+                            body = c.inputStream.bufferedReader().use { it.readText() }
+                            break
+                        }
+                    } finally { c.disconnect() }
+                } catch (_: Exception) {}
+            }
+            if (body.isBlank()) return
+            val arr = JSONArray(body)
+            var maxTs = lastPostTs
+            var bestAuthor = ""
+            var bestBody = ""
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val u = obj.optString("author_username", "").lowercase().trim()
+                if (u.isBlank() || u == myClean) continue
+                val tsStr = obj.optString("created_at", "")
+                val ts = try {
+                    java.time.Instant.parse(tsStr).toEpochMilli()
+                } catch (_: Exception) { 0L }
+                if (ts > maxTs) {
+                    maxTs = ts
+                    bestAuthor = obj.optString("author_name", u).ifBlank { u }
+                    bestBody = obj.optString("content", "").ifBlank { "Shared a new post on Nexus" }
+                }
+            }
+            if (maxTs > lastPostTs && bestAuthor.isNotBlank()) {
+                prefs.edit().putLong(KEY_LAST_POST_TS, maxTs).apply()
+                val openIntent = Intent(this, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    putExtra("openUrl", "${MainActivity.HOME_URL}/home")
+                }
+                val pi = PendingIntent.getActivity(this, 6102, openIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                val notif = NotificationCompat.Builder(this, CHANNEL_DM)
+                    .setSmallIcon(R.mipmap.ic_launcher)
+                    .setContentTitle("$bestAuthor posted on Nexus")
+                    .setContentText(bestBody.take(120))
+                    .setStyle(NotificationCompat.BigTextStyle().bigText(bestBody.take(240)))
+                    .setDefaults(NotificationCompat.DEFAULT_ALL)
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                    .setAutoCancel(true)
+                    .setContentIntent(pi)
+                    .build()
+                (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIF_GRP_ID + 99, notif)
+            }
         } catch (_: Exception) {}
     }
 
