@@ -58,6 +58,12 @@ class MainActivity : AppCompatActivity() {
 
         @Volatile
         var isMediaActive: Boolean = false
+
+        @Volatile
+        var activeDmPartner: String = ""
+
+        @Volatile
+        var activeGroupRoom: String = ""
     }
 
     private lateinit var webView: NexusRichWebView
@@ -197,6 +203,16 @@ class MainActivity : AppCompatActivity() {
         webView.resumeTimers()
         webView.onResume()
         CallMonitorService.onAppForegrounded(applicationContext)
+        // v1.8.5: Auto-arm CallMonitorService cleanly while app IS in foreground (Android 14/15/16 FGS safe!)
+        try {
+            val savedU = getSharedPreferences(CallMonitorService.PREFS_NAME, MODE_PRIVATE)
+                .getString(CallMonitorService.KEY_USERNAME, "") ?: ""
+            val notifOk = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+            if (savedU.isNotBlank() && notifOk && CallMonitorService.activeInstance == null) {
+                CallMonitorService.startForUser(applicationContext, savedU)
+            }
+        } catch (_: Exception) {}
         // v1.7.0: Instantly flush & sync DM/Group messages when returning to Nexus App!
         webView.postDelayed({
             try { webView.evaluateJavascript("window.__nxForceInstantSync && window.__nxForceInstantSync();", null) } catch (_: Exception) {}
@@ -506,11 +522,21 @@ class MainActivity : AppCompatActivity() {
         fun isNativeApp(): Boolean = true
 
         @JavascriptInterface
-        fun getAppVersion(): String = "1.8.4"
+        fun getAppVersion(): String = "1.8.5"
 
         @JavascriptInterface
         fun setMediaActive(active: Boolean) {
             isMediaActive = active
+        }
+
+        @JavascriptInterface
+        fun setActiveChat(partner: String) {
+            activeDmPartner = partner.trim().lowercase()
+        }
+
+        @JavascriptInterface
+        fun setActiveGroup(roomId: String) {
+            activeGroupRoom = roomId.trim().lowercase()
         }
 
         @JavascriptInterface
@@ -561,6 +587,12 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun showNotificationWithUrl(title: String, body: String, targetPath: String) {
             try {
+                // v1.8.5 Smart Same-Chat Suppression: Never fire OS banner if user is actively inside this exact DM/Group!
+                if (isForeground) {
+                    val pLow = targetPath.lowercase()
+                    if (activeDmPartner.isNotBlank() && pLow.contains("/dm/$activeDmPartner")) return
+                    if (activeGroupRoom.isNotBlank() && pLow.contains("/chat")) return
+                }
                 val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     val ch = NotificationChannel(

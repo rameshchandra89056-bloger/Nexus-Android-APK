@@ -28,7 +28,7 @@ class MonitorWakeReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val prefs = context.getSharedPreferences(CallMonitorService.PREFS_NAME, Context.MODE_PRIVATE)
         val savedUser = prefs.getString(CallMonitorService.KEY_USERNAME, "") ?: ""
-        if (savedUser.isBlank()) return
+        if (savedUser.isBlank() || MainActivity.isForeground) return
 
         val inst = CallMonitorService.activeInstance
         if (inst != null) {
@@ -78,7 +78,7 @@ class MonitorWakeReceiver : BroadcastReceiver() {
 
     private fun directCheckDmAndGroup(ctx: Context, username: String) {
         val prefs = ctx.getSharedPreferences(CallMonitorService.PREFS_NAME, Context.MODE_PRIVATE)
-        val sbJwt = prefs.getString(CallMonitorService.KEY_SB_TOKEN, "")?.ifBlank { CallMonitorService.SB_PUB_KEY } ?: CallMonitorService.SB_PUB_KEY
+        val sbJwt = CallMonitorService.SB_PUB_KEY
         val lastDmTs = prefs.getLong(CallMonitorService.KEY_LAST_DM_TS, System.currentTimeMillis() - 90000L)
         val safeU = URLEncoder.encode(username.lowercase().trim(), "UTF-8")
 
@@ -123,7 +123,7 @@ class MonitorWakeReceiver : BroadcastReceiver() {
                         .put("op", "EQUAL")
                         .put("value", JSONObject().put("stringValue", username.lowercase().trim()))
                     ))
-                    .put("limit", 2)
+                    .put("limit", 20)
                 )
                 val c = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"; doOutput = true

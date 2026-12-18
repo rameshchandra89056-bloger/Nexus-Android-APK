@@ -95,13 +95,29 @@ class CallMonitorService : Service() {
             activeInstance?.pauseLoopWhileForeground()
         }
 
+        fun scheduleFailsafeWakeAlarm(ctx: Context, delayMs: Long) {
+            try {
+                val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+                val i = Intent(ctx, MonitorWakeReceiver::class.java).apply { action = ACTION_DOZE_HEARTBEAT }
+                val pi = PendingIntent.getBroadcast(ctx, 7101, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                val triggerAt = SystemClock.elapsedRealtime() + delayMs.coerceAtLeast(15000L)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
+                } else {
+                    am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
+                }
+            } catch (_: Exception) {}
+        }
+
         fun onAppBackgrounded(ctx: Context) {
             val prefs = ctx.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
             val u = prefs.getString(KEY_USERNAME, "") ?: ""
             if (u.isBlank()) return
+            // v1.8.5 FAILSAFE: ALWAYS arm MonitorWakeReceiver alarm so Android 14/15/16 FGS blocks can NEVER silence alerts!
+            scheduleFailsafeWakeAlarm(ctx, 18000L)
             val inst = activeInstance
             if (inst != null) {
-                inst.rescheduleNextCheck(4000L)
+                inst.rescheduleNextCheck(2500L)
             } else {
                 startForUser(ctx, u)
             }
@@ -278,10 +294,10 @@ class CallMonitorService : Service() {
         val awake = pm?.isInteractive ?: true
         val powerSave = (pm?.isPowerSaveMode ?: false) || eco
         return when {
-            powerSave && !awake -> 120000L
-            !awake -> 60000L
-            powerSave -> 50000L
-            else -> 25000L
+            powerSave && !awake -> 75000L
+            !awake -> 40000L
+            powerSave -> 30000L
+            else -> 12000L
         }
     }
 
@@ -313,8 +329,8 @@ class CallMonitorService : Service() {
         }
         // 2. Federated Single-Write DMs: Check Supabase direct (0 Firestore reads) AND lightweight Firestore limit=2 every 2nd cycle!
         // Works 100% whether the DM was stored ONLY in Firebase OR ONLY in Supabase (Zero Duplicate Storage!)
-        val sbDmOk = pollSupabaseDmNotificationSafely(username)
-        if (nowMs >= quotaPausedUntilMs && (!sbDmOk || cycle % 2L == 1L)) {
+        pollSupabaseDmNotificationSafely(username)
+        if (nowMs >= quotaPausedUntilMs) {
             pollFirestoreDmNotificationSafely(username)
         }
         // 3. Group Chat Lock-Screen Alerts: Check BOTH Supabase & Firestore cleanly (Single-Active Cloud safe!)
@@ -342,7 +358,7 @@ class CallMonitorService : Service() {
         try {
             val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
             val myClean = username.lowercase().trim()
-            val sbJwt = prefs.getString(KEY_SB_TOKEN, "")?.ifBlank { SB_PUB_KEY } ?: SB_PUB_KEY
+            val sbJwt = SB_PUB_KEY
             val lastGrpTs = if (prefs.contains(KEY_LAST_GRP_TS)) {
                 prefs.getLong(KEY_LAST_GRP_TS, System.currentTimeMillis() - 60000L)
             } else {
@@ -394,10 +410,10 @@ class CallMonitorService : Service() {
                     bestSender = payload.optString("sender", fromU).ifBlank { fromU }
                     val rawTxt = payload.optString("text", "")
                     bestText = rawTxt.ifBlank {
-                        if (payload.optString("audioData", "").isNotBlank()) "🎤 Voice Note"
-                        else if (payload.optString("videoUrl", "").isNotBlank()) "🎬 Video"
-                        else if (payload.optString("imgUrl", "").isNotBlank()) "📷 Photo"
-                        else if (payload.optJSONObject("sticker") != null) "✨ Sticker"
+                        if (payload.optString("audioData", "").isNotBlank()) "Voice Note"
+                        else if (payload.optString("videoUrl", "").isNotBlank()) "Video"
+                        else if (payload.optString("imgUrl", "").isNotBlank()) "Photo"
+                        else if (payload.optJSONObject("sticker") != null) "Sticker"
                         else "New group message"
                     }
                 }
@@ -476,6 +492,7 @@ class CallMonitorService : Service() {
     }
 
     private fun showGroupNotification(roomId: String, senderName: String, bodyText: String) {
+        if (MainActivity.isForeground && MainActivity.activeGroupRoom == roomId.lowercase().trim()) return
         val openIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra("openUrl", "${MainActivity.HOME_URL}/chat")
@@ -489,7 +506,7 @@ class CallMonitorService : Service() {
         val roomLabel = roomId.replace("_", " ").replaceFirstChar { it.uppercase() }.ifBlank { "Nexus Group" }
         val notif = NotificationCompat.Builder(this, CHANNEL_DM)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("💬 $roomLabel")
+            .setContentTitle(roomLabel)
             .setContentText("$senderName: ${bodyText.take(120)}")
             .setStyle(NotificationCompat.BigTextStyle().bigText("$senderName: ${bodyText.take(260)}"))
             .setDefaults(NotificationCompat.DEFAULT_ALL)
@@ -574,8 +591,7 @@ class CallMonitorService : Service() {
             val c = (sbUrl.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 setRequestProperty("apikey", SB_PUB_KEY)
-                val sbJwt = getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getString(KEY_SB_TOKEN, "") ?: ""
-                if (sbJwt.isNotBlank()) setRequestProperty("Authorization", "Bearer $sbJwt")
+                setRequestProperty("Authorization", "Bearer $SB_PUB_KEY")
                 connectTimeout = 5000
                 readTimeout = 5000
             }
@@ -604,7 +620,7 @@ class CallMonitorService : Service() {
         if (System.currentTimeMillis() < sbQuotaPausedUntilMs) return false
         try {
             val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-            val sbJwt = prefs.getString(KEY_SB_TOKEN, "")?.ifBlank { SB_PUB_KEY } ?: SB_PUB_KEY
+            val sbJwt = SB_PUB_KEY
             val lastNotifiedTs = if (prefs.contains(KEY_LAST_DM_TS)) {
                 prefs.getLong(KEY_LAST_DM_TS, System.currentTimeMillis() - 90000L)
             } else {
@@ -647,8 +663,8 @@ class CallMonitorService : Service() {
             val fromUser = row.optString("from_user", "")
             val fromName = payload.optString("fromName", fromUser).ifBlank { fromUser }
             val text = payload.optString("text", "").ifBlank {
-                if (payload.optString("audioData", "").isNotBlank()) "🎤 Voice Note"
-                else if (payload.optString("imgUrl", "").isNotBlank()) "📷 Photo"
+                if (payload.optString("audioData", "").isNotBlank()) "Voice Note"
+                else if (payload.optString("imgUrl", "").isNotBlank()) "Photo"
                 else "New message on Nexus"
             }
             showDmNotification(fromUser, fromName, text)
@@ -683,7 +699,7 @@ class CallMonitorService : Service() {
                     .put("op", "EQUAL")
                     .put("value", JSONObject().put("stringValue", username.lowercase().trim()))
                 ))
-                .put("limit", 12)
+                .put("limit", 24)
             )
             val c = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
@@ -742,7 +758,7 @@ class CallMonitorService : Service() {
                 prefs.edit().putLong(KEY_LAST_POST_TS, initTs).apply()
                 initTs
             }
-            val sbJwt = prefs.getString(KEY_SB_TOKEN, "")?.ifBlank { SB_PUB_KEY } ?: SB_PUB_KEY
+            val sbJwt = SB_PUB_KEY
             val qPath = "/posts?select=author_username,author_name,content,created_at&order=created_at.desc&limit=3"
             var body = ""
             for (baseUrl in arrayOf(SB_DIRECT_BASE, SB_PROXY_BASE)) {
@@ -945,6 +961,7 @@ class CallMonitorService : Service() {
     }
 
     private fun showDmNotification(fromUser: String, fromName: String, bodyText: String) {
+        if (MainActivity.isForeground && MainActivity.activeDmPartner == fromUser.lowercase().trim()) return
         val openIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             val seedQs = "?nx_seed_from=${URLEncoder.encode(fromUser, "UTF-8")}&nx_seed_name=${URLEncoder.encode(fromName, "UTF-8")}&nx_seed_msg=${URLEncoder.encode(bodyText.take(140), "UTF-8")}"
