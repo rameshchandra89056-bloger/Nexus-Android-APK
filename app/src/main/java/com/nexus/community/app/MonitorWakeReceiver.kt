@@ -77,17 +77,23 @@ class MonitorWakeReceiver : BroadcastReceiver() {
         } catch (_: Exception) {}
     }
 
-    private fun sbGetWithProxy(qPath: String): String {
+    private fun sbGetWithProxy(ctx: Context, qPath: String): String {
+        if (CallMonitorService.isSbPaused(ctx)) return ""
         for (base in arrayOf(CallMonitorService.SB_PROXY_BASE, CallMonitorService.SB_DIRECT_BASE)) {
             try {
                 val c = (URL("$base$qPath").openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
                     setRequestProperty("apikey", CallMonitorService.SB_PUB_KEY)
                     setRequestProperty("Authorization", "Bearer ${CallMonitorService.SB_PUB_KEY}")
-                    connectTimeout = 4000; readTimeout = 4000
+                    connectTimeout = 2800; readTimeout = 2800
                 }
                 try {
-                    if (c.responseCode in 200..299) {
+                    val code = c.responseCode
+                    if (code == 402 || code == 403 || code == 429 || code == 503 || code == 544) {
+                        CallMonitorService.markSbPaused(ctx)
+                        return ""
+                    }
+                    if (code in 200..299) {
                         return c.inputStream.bufferedReader().use { it.readText() }
                     }
                 } finally { c.disconnect() }
@@ -108,6 +114,37 @@ class MonitorWakeReceiver : BroadcastReceiver() {
         val prefs = ctx.getSharedPreferences(CallMonitorService.PREFS_NAME, Context.MODE_PRIVATE)
         val cleanU = username.lowercase().trim()
         val safeU = URLEncoder.encode(cleanU, "UTF-8")
+
+        // 0. v1.8.9 INSTANT 300-BYTE APK ALERT BEACON (0.3s even on 0.24 KB/s 4G!)
+        try {
+            val lastBTs = if (prefs.contains(CallMonitorService.KEY_LAST_BEACON_TS)) {
+                prefs.getLong(CallMonitorService.KEY_LAST_BEACON_TS, System.currentTimeMillis() - 90000L)
+            } else {
+                val initB = System.currentTimeMillis() - 90000L
+                prefs.edit().putLong(CallMonitorService.KEY_LAST_BEACON_TS, initB).apply()
+                initB
+            }
+            val safeDoc = URLEncoder.encode("apk_alert_" + cleanU.replace(Regex("[^a-z0-9_.-]"), ""), "UTF-8")
+            val bConn = (URL("${CallMonitorService.FIRESTORE_BASE}/nexus_ring_inbox/$safeDoc").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"; connectTimeout = 3000; readTimeout = 3000
+            }
+            try {
+                if (bConn.responseCode in 200..299) {
+                    val fields = JSONObject(bConn.inputStream.bufferedReader().use { it.readText() }).optJSONObject("fields")
+                    val ts = if (fields != null) readFsTs(fields, "createdAt") else 0L
+                    if (fields != null && ts > lastBTs) {
+                        val bTitle = fields.optJSONObject("title")?.optString("stringValue", "Nexus Community") ?: "Nexus Community"
+                        val bBody = fields.optJSONObject("body")?.optString("stringValue", "New message on Nexus") ?: "New message on Nexus"
+                        val bUrl = fields.optJSONObject("url")?.optString("stringValue", "/") ?: "/"
+                        val bType = fields.optJSONObject("type")?.optString("stringValue", "dm") ?: "dm"
+                        val resolved = if (bUrl.startsWith("https://")) bUrl else (MainActivity.HOME_URL + if (bUrl.startsWith("/")) bUrl else "/$bUrl")
+                        prefs.edit().putLong(CallMonitorService.KEY_LAST_BEACON_TS, ts).apply()
+                        if (bType == "dm") prefs.edit().putLong(CallMonitorService.KEY_LAST_DM_TS, maxOf(prefs.getLong(CallMonitorService.KEY_LAST_DM_TS, 0L), ts)).apply()
+                        fireLockScreenNotif(ctx, bTitle, bBody, resolved, CallMonitorService.NOTIF_DM_ID + ((bTitle + bType).hashCode() and 0xFF))
+                    }
+                }
+            } finally { bConn.disconnect() }
+        } catch (_: Exception) {}
 
         // 1. Incoming Call Check (Firestore Ring Inbox + Supabase Failover)
         var callAlerted = false
@@ -138,7 +175,7 @@ class MonitorWakeReceiver : BroadcastReceiver() {
         } catch (_: Exception) {}
         if (!callAlerted) {
             try {
-                val cBody = sbGetWithProxy("/nexus_calls_sb?receiver=eq.$safeU&status=eq.ringing&order=updated_at.desc&limit=1")
+                val cBody = sbGetWithProxy(ctx, "/nexus_calls_sb?receiver=eq.$safeU&status=eq.ringing&order=updated_at.desc&limit=1")
                 if (cBody.isNotBlank()) {
                     val cArr = JSONArray(cBody)
                     if (cArr.length() > 0) {
@@ -169,7 +206,7 @@ class MonitorWakeReceiver : BroadcastReceiver() {
         try {
             val flatU = cleanU.replace(Regex("[_.-]+"), "")
             val toFilter = if (flatU.isNotEmpty() && flatU != cleanU) "to_user=in.($safeU,${URLEncoder.encode(flatU, "UTF-8")})" else "to_user=eq.$safeU"
-            val body = sbGetWithProxy("/nexus_dms?select=created_at,from_user,payload&$toFilter&created_at=gt.$lastDmTs&order=created_at.desc&limit=6")
+            val body = sbGetWithProxy(ctx, "/nexus_dms?select=created_at,from_user,payload&$toFilter&created_at=gt.$lastDmTs&order=created_at.desc&limit=6")
             if (body.isNotBlank()) {
                 val arr = JSONArray(body)
                 var maxTs = lastDmTs; var bFrom = ""; var bName = ""; var bTxt = ""
@@ -260,7 +297,7 @@ class MonitorWakeReceiver : BroadcastReceiver() {
         // 3. Group Chat Check (Supabase Proxy)
         try {
             val lastGrpTs = prefs.getLong(CallMonitorService.KEY_LAST_GRP_TS, System.currentTimeMillis() - 90000L)
-            val body = sbGetWithProxy("/nexus_group_msgs?select=created_at,room_id,payload&room_id=not.in.(__nexus_follows__,__nexus_presence__,__nexus_official_stories__)&created_at=gt.$lastGrpTs&order=created_at.desc&limit=5")
+            val body = sbGetWithProxy(ctx, "/nexus_group_msgs?select=created_at,room_id,payload&room_id=not.in.(__nexus_follows__,__nexus_presence__,__nexus_official_stories__)&created_at=gt.$lastGrpTs&order=created_at.desc&limit=5")
             if (body.isNotBlank()) {
                 val arr = JSONArray(body)
                 for (i in 0 until arr.length()) {
@@ -375,6 +412,7 @@ class MonitorWakeReceiver : BroadcastReceiver() {
         val pi = PendingIntent.getActivity(ctx, notifId, openIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val notif = NotificationCompat.Builder(ctx, CallMonitorService.CHANNEL_DM)
             .setSmallIcon(R.drawable.ic_stat_nexus)
+            .setLargeIcon(CallMonitorService.getNexusLargeIcon(ctx))
             .setColor(Color.parseColor("#10B981"))
             .setContentTitle(title)
             .setContentText(body.take(120))

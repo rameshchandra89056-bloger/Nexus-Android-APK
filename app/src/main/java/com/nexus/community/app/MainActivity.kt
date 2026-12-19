@@ -524,7 +524,7 @@ class MainActivity : AppCompatActivity() {
         fun isNativeApp(): Boolean = true
 
         @JavascriptInterface
-        fun getAppVersion(): String = "1.8.8"
+        fun getAppVersion(): String = "1.8.9"
 
         @JavascriptInterface
         fun areNotificationsEnabled(): Boolean {
@@ -635,6 +635,7 @@ class MainActivity : AppCompatActivity() {
                 )
                 val notif = NotificationCompat.Builder(applicationContext, CallMonitorService.CHANNEL_DM)
                     .setSmallIcon(R.drawable.ic_stat_nexus)
+                    .setLargeIcon(CallMonitorService.getNexusLargeIcon(applicationContext))
                     .setColor(Color.parseColor("#10B981"))
                     .setContentTitle(title.ifBlank { "Nexus Community" })
                     .setContentText(body.ifBlank { "New update on Nexus" })

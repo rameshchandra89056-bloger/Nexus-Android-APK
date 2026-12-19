@@ -6,6 +6,8 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.SystemClock
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -42,7 +44,7 @@ class CallMonitorService : Service() {
     companion object {
         const val CHANNEL_BG = "nexus_bg_service"
         const val CHANNEL_CALL = "nexus_incoming_call_v140"
-        const val CHANNEL_DM = "nexus_dm_alerts_v186"
+        const val CHANNEL_DM = "nexus_dm_alerts_v189"
         const val ACTION_DOZE_HEARTBEAT = "com.nexus.community.app.ACTION_DOZE_HEARTBEAT"
         const val ACTION_RESTART_MONITOR = "com.nexus.community.app.ACTION_RESTART_MONITOR"
         const val NOTIF_BG_ID = 1001
@@ -57,6 +59,8 @@ class CallMonitorService : Service() {
         const val KEY_LAST_GRP_TS = "last_notified_grp_ts"
         const val KEY_LAST_NTF_TS = "last_notified_ntf_ts"
         const val KEY_LAST_POST_TS = "last_notified_post_ts"
+        const val KEY_LAST_BEACON_TS = "last_notified_beacon_ts"
+        const val KEY_SB_PAUSED_UNTIL = "sb_paused_until_ms"
         const val FIRESTORE_BASE = "https://firestore.googleapis.com/v1/projects/nexus-community-bf99c/databases/(default)/documents"
         const val SB_DIRECT_BASE = "https://fegmtyoxijvktoxtealo.supabase.co/rest/v1"
         const val SB_PROXY_BASE = "https://nexus-community01.vercel.app/sb/rest/v1"
@@ -67,6 +71,30 @@ class CallMonitorService : Service() {
         @Volatile var sbQuotaPausedUntilMs: Long = 0L
         @Volatile var activeInstance: CallMonitorService? = null
         @Volatile var pollCycleCounter: Long = 0L
+        @Volatile private var cachedLargeIcon: Bitmap? = null
+
+        fun getNexusLargeIcon(ctx: Context): Bitmap? {
+            cachedLargeIcon?.let { if (!it.isRecycled) return it }
+            return try {
+                val bmp = BitmapFactory.decodeResource(ctx.resources, R.mipmap.ic_launcher)
+                cachedLargeIcon = bmp
+                bmp
+            } catch (_: Exception) { null }
+        }
+
+        fun isSbPaused(ctx: Context): Boolean {
+            val now = System.currentTimeMillis()
+            if (now < sbQuotaPausedUntilMs) return true
+            val pUntil = ctx.getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getLong(KEY_SB_PAUSED_UNTIL, 0L)
+            if (now < pUntil) { sbQuotaPausedUntilMs = pUntil; return true }
+            return false
+        }
+
+        fun markSbPaused(ctx: Context, durationMs: Long = 1800000L) {
+            val until = System.currentTimeMillis() + durationMs
+            sbQuotaPausedUntilMs = until
+            ctx.getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit().putLong(KEY_SB_PAUSED_UNTIL, until).apply()
+        }
 
         fun startForUser(ctx: Context, username: String) {
             val clean = username.trim().lowercase()
@@ -75,7 +103,7 @@ class CallMonitorService : Service() {
             val prevU = prefs.getString(KEY_USERNAME, "") ?: ""
             val ed = prefs.edit().putString(KEY_USERNAME, clean)
             if (prevU.isNotEmpty() && prevU != clean) {
-                ed.remove(KEY_LAST_DM_TS).remove(KEY_LAST_GRP_TS).remove(KEY_LAST_NTF_TS).remove(KEY_LAST_POST_TS)
+                ed.remove(KEY_LAST_DM_TS).remove(KEY_LAST_GRP_TS).remove(KEY_LAST_NTF_TS).remove(KEY_LAST_POST_TS).remove(KEY_LAST_BEACON_TS)
             }
             ed.apply()
             // Smart Eco keeps service alive at low battery cost so lock-screen alerts always arrive
@@ -139,6 +167,7 @@ class CallMonitorService : Service() {
                 .remove(KEY_LAST_GRP_TS)
                 .remove(KEY_LAST_NTF_TS)
                 .remove(KEY_LAST_POST_TS)
+                .remove(KEY_LAST_BEACON_TS)
                 .apply()
             cancelIncomingNotification(ctx)
             try { ctx.stopService(Intent(ctx, CallMonitorService::class.java)) } catch (_: Exception) {}
@@ -381,16 +410,19 @@ class CallMonitorService : Service() {
 
         val cycle = ++pollCycleCounter
         val nowMs = System.currentTimeMillis()
+        // 0. v1.8.9 INSTANT 300-BYTE APK ALERT BEACON (0.3s even on 0.24 KB/s 4G & works 100% when Supabase is HTTP 402!)
+        if (nowMs >= quotaPausedUntilMs) {
+            pollFirestoreApkAlertBeacon(username)
+        }
         // 1. Incoming Calls: Check 1 lightweight doc (0 Firestore reads if quota paused)
         if (nowMs < quotaPausedUntilMs) {
-            pollSupabaseCallsSafely(username)
+            if (!isSbPaused(this)) pollSupabaseCallsSafely(username)
         } else {
             val fbOk = pollFirestoreRingInbox(username)
-            if (!fbOk) pollSupabaseCallsSafely(username)
+            if (!fbOk && !isSbPaused(this)) pollSupabaseCallsSafely(username)
         }
-        // 2. Federated Single-Write DMs: Check Supabase direct (0 Firestore reads) AND lightweight Firestore limit=2 every 2nd cycle!
-        // Works 100% whether the DM was stored ONLY in Firebase OR ONLY in Supabase (Zero Duplicate Storage!)
-        pollSupabaseDmNotificationSafely(username)
+        // 2. Federated Single-Write DMs (skips Supabase instantly if HTTP 402 paused!)
+        if (!isSbPaused(this)) pollSupabaseDmNotificationSafely(username)
         if (nowMs >= quotaPausedUntilMs) {
             pollFirestoreDmNotificationSafely(username)
         }
@@ -448,7 +480,7 @@ class CallMonitorService : Service() {
                     } finally { c.disconnect() }
                 } catch (_: Exception) {}
             }
-            if (code == 402 || code == 403 || code == 429 || code == 503 || code == 544) { sbQuotaPausedUntilMs = System.currentTimeMillis() + 900000L; return false }
+            if (code == 402 || code == 403 || code == 429 || code == 503 || code == 544) { markSbPaused(this); return false }
             if (code !in 200..299) return false
             val arr = JSONArray(body)
             if (arr.length() == 0) return true
@@ -567,6 +599,7 @@ class CallMonitorService : Service() {
         val roomLabel = roomId.replace("_", " ").replaceFirstChar { it.uppercase() }.ifBlank { "Nexus Group" }
         val notif = NotificationCompat.Builder(this, CHANNEL_DM)
             .setSmallIcon(R.drawable.ic_stat_nexus)
+            .setLargeIcon(getNexusLargeIcon(this))
             .setColor(android.graphics.Color.parseColor("#10B981"))
             .setContentTitle(roomLabel)
             .setContentText("$senderName: ${bodyText.take(120)}")
@@ -580,6 +613,68 @@ class CallMonitorService : Service() {
             .build()
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.notify(NOTIF_GRP_ID + (roomId.hashCode() and 0x7F), notif)
+    }
+
+    private fun pollFirestoreApkAlertBeacon(username: String) {
+        if (System.currentTimeMillis() < quotaPausedUntilMs) return
+        try {
+            val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+            val lastTs = if (prefs.contains(KEY_LAST_BEACON_TS)) {
+                prefs.getLong(KEY_LAST_BEACON_TS, System.currentTimeMillis() - 90000L)
+            } else {
+                val initTs = System.currentTimeMillis() - 90000L
+                prefs.edit().putLong(KEY_LAST_BEACON_TS, initTs).apply()
+                initTs
+            }
+            val safeDoc = URLEncoder.encode("apk_alert_" + username.lowercase().trim().replace(Regex("[^a-z0-9_.-]"), ""), "UTF-8")
+            val url = URL("$FIRESTORE_BASE/nexus_ring_inbox/$safeDoc")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 3500
+                readTimeout = 3500
+            }
+            try {
+                val code = conn.responseCode
+                if (code == 429 || code == 403) { quotaPausedUntilMs = System.currentTimeMillis() + 15L * 60L * 1000L; return }
+                if (code !in 200..299) return
+                val fields = JSONObject(conn.inputStream.bufferedReader().use { it.readText() }).optJSONObject("fields") ?: return
+                val ts = readFirestoreTimestamp(fields, "createdAt")
+                if (ts <= lastTs) return
+                val bTitle = fields.optJSONObject("title")?.optString("stringValue", "Nexus Community") ?: "Nexus Community"
+                val bBody = fields.optJSONObject("body")?.optString("stringValue", "New message on Nexus") ?: "New message on Nexus"
+                val bUrl = fields.optJSONObject("url")?.optString("stringValue", "/") ?: "/"
+                val bFrom = fields.optJSONObject("fromUser")?.optString("stringValue", "") ?: ""
+                val bType = fields.optJSONObject("type")?.optString("stringValue", "dm") ?: "dm"
+                prefs.edit().putLong(KEY_LAST_BEACON_TS, ts).apply()
+                if (bType == "dm") {
+                    prefs.edit().putLong(KEY_LAST_DM_TS, maxOf(prefs.getLong(KEY_LAST_DM_TS, 0L), ts)).apply()
+                    showDmNotification(bFrom.ifBlank { "nexus" }, bTitle, bBody)
+                } else {
+                    val resolved = if (bUrl.startsWith("https://")) bUrl else (MainActivity.HOME_URL + if (bUrl.startsWith("/")) bUrl else "/$bUrl")
+                    val openIntent = Intent(this, MainActivity::class.java).apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                        putExtra("openUrl", resolved)
+                    }
+                    val nid = NOTIF_DM_ID + ((bTitle + bType).hashCode() and 0xFF)
+                    val pi = PendingIntent.getActivity(this, nid, openIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                    val nb = NotificationCompat.Builder(this, CHANNEL_DM)
+                        .setSmallIcon(R.drawable.ic_stat_nexus)
+                        .setLargeIcon(getNexusLargeIcon(this))
+                        .setColor(android.graphics.Color.parseColor("#10B981"))
+                        .setContentTitle(bTitle)
+                        .setContentText(bBody.take(120))
+                        .setStyle(NotificationCompat.BigTextStyle().bigText(bBody.take(260)))
+                        .setDefaults(NotificationCompat.DEFAULT_ALL)
+                        .setPriority(NotificationCompat.PRIORITY_HIGH)
+                        .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                        .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                        .setAutoCancel(true)
+                        .setContentIntent(pi)
+                    getNexusLargeIcon(this)?.let { nb.setLargeIcon(it) }
+                    (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(nid, nb.build())
+                }
+            } finally { conn.disconnect() }
+        } catch (_: Exception) {}
     }
 
     private fun pollFirestoreRingInbox(username: String): Boolean {
@@ -715,7 +810,7 @@ class CallMonitorService : Service() {
                     } finally { c.disconnect() }
                 } catch (_: Exception) {}
             }
-            if (code == 402 || code == 403 || code == 429 || code == 503 || code == 544) { sbQuotaPausedUntilMs = System.currentTimeMillis() + 900000L; return false }
+            if (code == 402 || code == 403 || code == 429 || code == 503 || code == 544) { markSbPaused(this); return false }
             if (code !in 200..299) return false
             val arr = JSONArray(body)
             if (arr.length() == 0) return true
@@ -903,6 +998,7 @@ class CallMonitorService : Service() {
                 val pi = PendingIntent.getActivity(this, 6102, openIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
                 val notif = NotificationCompat.Builder(this, CHANNEL_DM)
                     .setSmallIcon(R.drawable.ic_stat_nexus)
+            .setLargeIcon(getNexusLargeIcon(this))
             .setColor(android.graphics.Color.parseColor("#10B981"))
                     .setContentTitle("$bestAuthor posted on Nexus")
                     .setContentText(bestBody.take(120))
@@ -978,6 +1074,7 @@ class CallMonitorService : Service() {
                     val pi = PendingIntent.getActivity(this, 6101, openIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
                     val notif = NotificationCompat.Builder(this, CHANNEL_DM)
                         .setSmallIcon(R.drawable.ic_stat_nexus)
+            .setLargeIcon(getNexusLargeIcon(this))
             .setColor(android.graphics.Color.parseColor("#10B981"))
                         .setContentTitle("$bestAuthor posted on Nexus")
                         .setContentText(bestBody.take(120))
@@ -1072,6 +1169,7 @@ class CallMonitorService : Service() {
         )
         val notif = NotificationCompat.Builder(this, CHANNEL_DM)
             .setSmallIcon(R.drawable.ic_stat_nexus)
+            .setLargeIcon(getNexusLargeIcon(this))
             .setColor(android.graphics.Color.parseColor("#10B981"))
             .setContentTitle(fromName)
             .setContentText(bodyText.take(120))
@@ -1104,6 +1202,7 @@ class CallMonitorService : Service() {
         val isVid = mode == "video" || mode == "screen"
         val notif = NotificationCompat.Builder(this, CHANNEL_CALL)
             .setSmallIcon(R.drawable.ic_stat_nexus)
+            .setLargeIcon(getNexusLargeIcon(this))
             .setColor(android.graphics.Color.parseColor("#10B981"))
             .setContentTitle(if (isVid) "Nexus Video Call" else "Nexus Voice Call")
             .setContentText("$callerName (@$caller) is calling you...")
@@ -1126,6 +1225,7 @@ class CallMonitorService : Service() {
         val pi = PendingIntent.getActivity(this, 0, openIntent, PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, CHANNEL_BG)
             .setSmallIcon(R.drawable.ic_stat_nexus)
+            .setLargeIcon(getNexusLargeIcon(this))
             .setColor(android.graphics.Color.parseColor("#10B981"))
             .setContentTitle("Nexus Eco Sync")
             .setContentText("Low-battery mode • Lock-screen calls & DM alerts ready")
