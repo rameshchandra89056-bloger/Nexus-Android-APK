@@ -102,7 +102,8 @@ class MainActivity : AppCompatActivity() {
         pendingWebRtcPermission = null
         if (req != null) {
             try {
-                req.grant(req.resources)
+                val anyDenied = grants.entries.any { (k, v) -> (k == Manifest.permission.CAMERA || k == Manifest.permission.RECORD_AUDIO) && !v }
+                if (anyDenied) req.deny() else req.grant(req.resources)
             } catch (_: Exception) {
             }
         }
@@ -373,14 +374,15 @@ class MainActivity : AppCompatActivity() {
                 filePathCallback?.onReceiveValue(null)
                 filePathCallback = filePathCb
 
-                val acceptTypes = params?.acceptTypes?.filter { it.isNotBlank() } ?: emptyList()
-                val mime = if (acceptTypes.size == 1) acceptTypes[0] else "*/*"
+                val rawAccept = params?.acceptTypes?.filter { it.isNotBlank() } ?: emptyList()
+                val validMimes = rawAccept.filter { it.contains("/") && !it.startsWith(".") }
+                val mime = if (validMimes.size == 1 && rawAccept.size == 1) validMimes[0] else "*/*"
 
                 val pickIntent = Intent(Intent.ACTION_GET_CONTENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
                     type = mime
-                    if (acceptTypes.size > 1) {
-                        putExtra(Intent.EXTRA_MIME_TYPES, acceptTypes.toTypedArray())
+                    if (validMimes.size > 1 && validMimes.size == rawAccept.size) {
+                        putExtra(Intent.EXTRA_MIME_TYPES, validMimes.toTypedArray())
                     }
                     if (params?.mode == FileChooserParams.MODE_OPEN_MULTIPLE) {
                         putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
@@ -522,7 +524,7 @@ class MainActivity : AppCompatActivity() {
         fun isNativeApp(): Boolean = true
 
         @JavascriptInterface
-        fun getAppVersion(): String = "1.8.6"
+        fun getAppVersion(): String = "1.8.8"
 
         @JavascriptInterface
         fun areNotificationsEnabled(): Boolean {
@@ -616,7 +618,7 @@ class MainActivity : AppCompatActivity() {
                 if (isForeground) {
                     val pLow = targetPath.lowercase()
                     if (activeDmPartner.isNotBlank() && pLow.contains("/dm/$activeDmPartner")) return
-                    if (activeGroupRoom.isNotBlank() && pLow.contains("/chat")) return
+                    if (activeGroupRoom.isNotBlank() && pLow.contains("/chat/$activeGroupRoom")) return
                 }
                 CallMonitorService.ensureChannels(applicationContext)
                 val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager

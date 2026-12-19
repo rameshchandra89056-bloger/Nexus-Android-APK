@@ -72,8 +72,14 @@ class CallMonitorService : Service() {
             val clean = username.trim().lowercase()
             if (clean.isEmpty()) return
             val prefs = ctx.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-            prefs.edit().putString(KEY_USERNAME, clean).apply()
+            val prevU = prefs.getString(KEY_USERNAME, "") ?: ""
+            val ed = prefs.edit().putString(KEY_USERNAME, clean)
+            if (prevU.isNotEmpty() && prevU != clean) {
+                ed.remove(KEY_LAST_DM_TS).remove(KEY_LAST_GRP_TS).remove(KEY_LAST_NTF_TS).remove(KEY_LAST_POST_TS)
+            }
+            ed.apply()
             // Smart Eco keeps service alive at low battery cost so lock-screen alerts always arrive
+            scheduleFailsafeWakeAlarm(ctx, 22000L)
             val intent = Intent(ctx, CallMonitorService::class.java)
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -81,7 +87,9 @@ class CallMonitorService : Service() {
                 } else {
                     ctx.startService(intent)
                 }
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+                scheduleFailsafeWakeAlarm(ctx, 18000L)
+            }
         }
 
         fun setBatteryEco(ctx: Context, ecoEnabled: Boolean) {
@@ -127,6 +135,10 @@ class CallMonitorService : Service() {
             ctx.getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
                 .remove(KEY_USERNAME)
                 .remove(KEY_SB_TOKEN)
+                .remove(KEY_LAST_DM_TS)
+                .remove(KEY_LAST_GRP_TS)
+                .remove(KEY_LAST_NTF_TS)
+                .remove(KEY_LAST_POST_TS)
                 .apply()
             cancelIncomingNotification(ctx)
             try { ctx.stopService(Intent(ctx, CallMonitorService::class.java)) } catch (_: Exception) {}
@@ -213,13 +225,22 @@ class CallMonitorService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // Service stays alive in Eco Mode with slower poll cadence so lock-screen notifications never die
         val bgNotif = buildSilentServiceNotification()
+        var fgsOk = false
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(NOTIF_BG_ID, bgNotif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
             } else {
                 startForeground(NOTIF_BG_ID, bgNotif)
             }
-        } catch (_: Exception) {}
+            fgsOk = true
+        } catch (_: Exception) {
+            scheduleFailsafeWakeAlarm(applicationContext, 18000L)
+        }
+        if (!fgsOk) {
+            // Android 14/15/16 FGS restriction guard: prevent 5s ForegroundServiceDidNotStartInTimeException crash!
+            try { stopSelf() } catch (_: Exception) {}
+            return START_NOT_STICKY
+        }
 
         if (MainActivity.isForeground) {
             pauseLoopWhileForeground()
@@ -312,7 +333,7 @@ class CallMonitorService : Service() {
                 val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
                 wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "nexus:bg_check").apply {
                     setReferenceCounted(false)
-                    acquire(9000L)
+                    acquire(16000L)
                 }
                 runSingleEcoCheck()
             } catch (_: Exception) {
@@ -409,14 +430,14 @@ class CallMonitorService : Service() {
             val qPath = "/nexus_group_msgs?select=created_at,room_id,payload&room_id=not.in.(__nexus_follows__,__nexus_presence__,__nexus_official_stories__)&created_at=gt.$lastGrpTs&order=created_at.desc&limit=10"
             var code = -1
             var body = ""
-            for (baseUrl in arrayOf(SB_DIRECT_BASE, SB_PROXY_BASE)) {
+            for (baseUrl in arrayOf(SB_PROXY_BASE, SB_DIRECT_BASE)) {
                 try {
                     val c = (URL("$baseUrl$qPath").openConnection() as HttpURLConnection).apply {
                         requestMethod = "GET"
                         setRequestProperty("apikey", SB_PUB_KEY)
                         setRequestProperty("Authorization", "Bearer $sbJwt")
-                        connectTimeout = 4500
-                        readTimeout = 4500
+                        connectTimeout = 3500
+                        readTimeout = 3500
                     }
                     try {
                         code = c.responseCode
@@ -535,7 +556,7 @@ class CallMonitorService : Service() {
         if (MainActivity.isForeground && MainActivity.activeGroupRoom == roomId.lowercase().trim()) return
         val openIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            putExtra("openUrl", "${MainActivity.HOME_URL}/chat")
+            putExtra("openUrl", "${MainActivity.HOME_URL}/chat/${URLEncoder.encode(roomId, "UTF-8")}")
         }
         val pi = PendingIntent.getActivity(
             this,
@@ -669,18 +690,21 @@ class CallMonitorService : Service() {
                 prefs.edit().putLong(KEY_LAST_DM_TS, initTs).apply()
                 initTs
             }
-            val safeU = URLEncoder.encode(username.lowercase().trim(), "UTF-8")
-            val qPath = "/nexus_dms?select=created_at,from_user,payload&to_user=eq.$safeU&created_at=gt.$lastNotifiedTs&order=created_at.desc&limit=3"
+            val myClean = username.lowercase().trim()
+            val myFlat = myClean.replace(Regex("[_.-]+"), "")
+            val safeU = URLEncoder.encode(myClean, "UTF-8")
+            val toFilter = if (myFlat.isNotEmpty() && myFlat != myClean) "to_user=in.($safeU,${URLEncoder.encode(myFlat, "UTF-8")})" else "to_user=eq.$safeU"
+            val qPath = "/nexus_dms?select=created_at,from_user,payload&$toFilter&created_at=gt.$lastNotifiedTs&order=created_at.desc&limit=6"
             var code = -1
             var body = ""
-            for (baseUrl in arrayOf(SB_DIRECT_BASE, SB_PROXY_BASE)) {
+            for (baseUrl in arrayOf(SB_PROXY_BASE, SB_DIRECT_BASE)) {
                 try {
                     val c = (URL("$baseUrl$qPath").openConnection() as HttpURLConnection).apply {
                         requestMethod = "GET"
                         setRequestProperty("apikey", SB_PUB_KEY)
                         setRequestProperty("Authorization", "Bearer $sbJwt")
-                        connectTimeout = 4500
-                        readTimeout = 4500
+                        connectTimeout = 3500
+                        readTimeout = 3500
                     }
                     try {
                         code = c.responseCode
@@ -695,20 +719,33 @@ class CallMonitorService : Service() {
             if (code !in 200..299) return false
             val arr = JSONArray(body)
             if (arr.length() == 0) return true
-            val row = arr.getJSONObject(0)
-            val createdAt = row.optLong("created_at", 0L)
-            if (createdAt <= lastNotifiedTs) return true
-            prefs.edit().putLong(KEY_LAST_DM_TS, createdAt).apply()
-            val payload = row.optJSONObject("payload") ?: return true
-            if (payload.optBoolean("seen", false) || payload.optBoolean("deleted", false)) return true
-            val fromUser = row.optString("from_user", "")
-            val fromName = payload.optString("fromName", fromUser).ifBlank { fromUser }
-            val text = payload.optString("text", "").ifBlank {
-                if (payload.optString("audioData", "").isNotBlank()) "Voice Note"
-                else if (payload.optString("imgUrl", "").isNotBlank()) "Photo"
-                else "New message on Nexus"
+            var maxTs = lastNotifiedTs
+            var bestFrom = ""
+            var bestName = ""
+            var bestText = ""
+            for (i in 0 until arr.length()) {
+                val row = arr.optJSONObject(i) ?: continue
+                val createdAt = row.optLong("created_at", 0L)
+                val payload = row.optJSONObject("payload") ?: continue
+                if (payload.optBoolean("seen", false) || payload.optBoolean("deleted", false)) continue
+                val fromUser = row.optString("from_user", "").lowercase().trim()
+                if (fromUser.isBlank() || fromUser == myClean || (myFlat.isNotEmpty() && fromUser.replace(Regex("[_.-]+"), "") == myFlat)) continue
+                if (createdAt > maxTs) {
+                    maxTs = createdAt
+                    bestFrom = fromUser
+                    bestName = payload.optString("fromName", fromUser).ifBlank { fromUser }
+                    bestText = payload.optString("text", "").ifBlank {
+                        if (payload.optString("audioData", "").isNotBlank()) "Voice Note"
+                        else if (payload.optString("videoUrl", "").isNotBlank()) "Video"
+                        else if (payload.optString("imgUrl", "").isNotBlank()) "Photo"
+                        else "New message on Nexus"
+                    }
+                }
             }
-            showDmNotification(fromUser, fromName, text)
+            if (maxTs > lastNotifiedTs && bestFrom.isNotBlank()) {
+                prefs.edit().putLong(KEY_LAST_DM_TS, maxTs).apply()
+                showDmNotification(bestFrom, bestName, bestText)
+            }
             return true
         } catch (_: Exception) { return false }
     }
@@ -733,13 +770,27 @@ class CallMonitorService : Service() {
                 initTs
             }
             val url = URL("$FIRESTORE_BASE:runQuery")
-            val bodyJson = JSONObject().put("structuredQuery", JSONObject()
-                .put("from", JSONArray().put(JSONObject().put("collectionId", "nexus_private_dms")))
-                .put("where", JSONObject().put("fieldFilter", JSONObject()
+            val myCleanQ = username.lowercase().trim()
+            val myFlatQ = myCleanQ.replace(Regex("[_.-]+"), "")
+            val dmFilter = if (myFlatQ.isNotEmpty() && myFlatQ != myCleanQ) {
+                JSONObject().put("fieldFilter", JSONObject()
+                    .put("field", JSONObject().put("fieldPath", "toUser"))
+                    .put("op", "IN")
+                    .put("value", JSONObject().put("arrayValue", JSONObject().put("values", JSONArray()
+                        .put(JSONObject().put("stringValue", myCleanQ))
+                        .put(JSONObject().put("stringValue", myFlatQ))
+                    )))
+                )
+            } else {
+                JSONObject().put("fieldFilter", JSONObject()
                     .put("field", JSONObject().put("fieldPath", "toUser"))
                     .put("op", "EQUAL")
-                    .put("value", JSONObject().put("stringValue", username.lowercase().trim()))
-                ))
+                    .put("value", JSONObject().put("stringValue", myCleanQ))
+                )
+            }
+            val bodyJson = JSONObject().put("structuredQuery", JSONObject()
+                .put("from", JSONArray().put(JSONObject().put("collectionId", "nexus_private_dms")))
+                .put("where", dmFilter)
                 .put("limit", 40)
             )
             val c = (url.openConnection() as HttpURLConnection).apply {
@@ -768,10 +819,13 @@ class CallMonitorService : Service() {
                     val fields = doc.optJSONObject("fields") ?: continue
                     if (fields.optJSONObject("deleted")?.optBoolean("booleanValue", false) == true) continue
                     if (fields.optJSONObject("seen")?.optBoolean("booleanValue", false) == true) continue
+                    val candFrom = (fields.optJSONObject("fromUser")?.optString("stringValue", "") ?: "").lowercase().trim()
+                    val myCleanFb = username.lowercase().trim()
+                    if (candFrom.isBlank() || candFrom == myCleanFb) continue
                     val ts = readFirestoreTimestamp(fields, "createdAt")
                     if (ts > maxTs) {
                         maxTs = ts
-                        bestFrom = fields.optJSONObject("fromUser")?.optString("stringValue", "") ?: ""
+                        bestFrom = candFrom
                         bestName = fields.optJSONObject("fromName")?.optString("stringValue", bestFrom)?.ifBlank { bestFrom } ?: bestFrom
                         val rawTxt = fields.optJSONObject("text")?.optString("stringValue", "") ?: ""
                         val hasImg = (fields.optJSONObject("imgUrl")?.optString("stringValue", "") ?: "").isNotBlank()
@@ -802,14 +856,14 @@ class CallMonitorService : Service() {
             val sbJwt = SB_PUB_KEY
             val qPath = "/posts?select=author_username,author_name,content,created_at&order=created_at.desc&limit=3"
             var body = ""
-            for (baseUrl in arrayOf(SB_DIRECT_BASE, SB_PROXY_BASE)) {
+            for (baseUrl in arrayOf(SB_PROXY_BASE, SB_DIRECT_BASE)) {
                 try {
                     val c = (URL("$baseUrl$qPath").openConnection() as HttpURLConnection).apply {
                         requestMethod = "GET"
                         setRequestProperty("apikey", SB_PUB_KEY)
                         setRequestProperty("Authorization", "Bearer $sbJwt")
-                        connectTimeout = 4500
-                        readTimeout = 4500
+                        connectTimeout = 3500
+                        readTimeout = 3500
                     }
                     try {
                         val code = c.responseCode
@@ -959,7 +1013,7 @@ class CallMonitorService : Service() {
                     .put("op", "EQUAL")
                     .put("value", JSONObject().put("stringValue", username.lowercase().trim()))
                 ))
-                .put("limit", 18)
+                .put("limit", 30)
             )
             val c = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
