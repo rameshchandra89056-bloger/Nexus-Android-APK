@@ -750,7 +750,7 @@ class MainActivity : AppCompatActivity() {
         fun isNativeApp(): Boolean = true
 
         @JavascriptInterface
-        fun getAppVersion(): String = "1.9.26"
+        fun getAppVersion(): String = "1.9.27"
 
         @JavascriptInterface
         fun areNotificationsEnabled(): Boolean {
@@ -966,8 +966,15 @@ class MainActivity : AppCompatActivity() {
             val bm = BiometricManager.from(this)
             val canAuth = bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL)
             if (canAuth != BiometricManager.BIOMETRIC_SUCCESS) return
+            webView.visibility = View.INVISIBLE
             val executor = ContextCompat.getMainExecutor(this)
             val prompt = BiometricPrompt(this, executor, object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    super.onAuthenticationSucceeded(result)
+                    runOnUiThread {
+                        if (::webView.isInitialized) webView.visibility = View.VISIBLE
+                    }
+                }
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                     super.onAuthenticationError(errorCode, errString)
                     finish()
@@ -979,11 +986,19 @@ class MainActivity : AppCompatActivity() {
                 .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL)
                 .build()
             prompt.authenticate(info)
-        } catch (_: Exception) {}
+        } catch (_: Exception) {
+            if (::webView.isInitialized) webView.visibility = View.VISIBLE
+        }
     }
 
     override fun onDestroy() {
-        webView.destroy()
+        try {
+            if (customView != null) exitFullscreenVideo()
+            if (::webView.isInitialized) {
+                webView.removeCallbacks(bgTimerPauseRunnable)
+                webView.destroy()
+            }
+        } catch (_: Exception) {}
         super.onDestroy()
     }
 }

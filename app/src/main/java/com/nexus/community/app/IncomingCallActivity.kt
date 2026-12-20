@@ -321,7 +321,7 @@ class IncomingCallActivity : AppCompatActivity() {
         stopRingAndVibration()
         if (callDocId.isNotBlank()) {
             Thread {
-                // v1.9.26 SUPABASE-PRIMARY DECLINE (works even without JWT!) + Firebase failover backup
+                // v1.9.27 SUPABASE-PRIMARY DECLINE (works even without JWT!) + Firebase failover backup
                 var sbDeclined = false
                 try {
                     val encId = java.net.URLEncoder.encode(callDocId, "UTF-8")
