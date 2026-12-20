@@ -307,7 +307,7 @@ class MonitorWakeReceiver : BroadcastReceiver() {
         var sbGrpResponded = false
         try {
             val lastGrpTs = prefs.getLong(CallMonitorService.KEY_LAST_GRP_TS, System.currentTimeMillis() - 90000L)
-            val body = sbGetWithProxy(ctx, "/nexus_group_msgs?select=created_at,room_id,payload&room_id=not.in.(__nexus_follows__,__nexus_presence__,__nexus_official_stories__,__nexus_user_stories__)&created_at=gt.$lastGrpTs&order=created_at.desc&limit=5")
+            val body = sbGetWithProxy(ctx, "/nexus_group_msgs?select=created_at,room_id,payload&room_id=not.in.(__nexus_follows__,__nexus_presence__,__nexus_official_stories__)&created_at=gt.$lastGrpTs&order=created_at.desc&limit=5")
             if (body.isNotBlank()) {
                 sbGrpResponded = true
                 val arr = JSONArray(body)
