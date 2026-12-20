@@ -1,4 +1,4 @@
-name: Build Official Nexus Android APK (v1.9.10)
+name: Build Official Nexus Android APK (v1.9.11)
 
 on:
   workflow_dispatch:
@@ -48,32 +48,32 @@ jobs:
 
       - name: Rename Final APK
         run: |
-          cp app/build/outputs/apk/release/app-release.apk Nexus-Official-v1.9.10.apk
+          cp app/build/outputs/apk/release/app-release.apk Nexus-Official-v1.9.11.apk
           cp app/build/outputs/apk/release/app-release.apk Nexus-Official-Latest.apk
-          ls -lh Nexus-Official-v1.9.10.apk Nexus-Official-Latest.apk
+          ls -lh Nexus-Official-v1.9.11.apk Nexus-Official-Latest.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Nexus-Official-v1.9.10-APK
-          path: Nexus-Official-v1.9.10.apk
+          name: Nexus-Official-v1.9.11-APK
+          path: Nexus-Official-v1.9.11.apk
           overwrite: true
           retention-days: 30
 
-      - name: Publish Direct Download Release (v1.9.10)
+      - name: Publish Direct Download Release (v1.9.11)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.9.10
-          name: Nexus Official Android APK (v1.9.10)
+          tag_name: v1.9.11
+          name: Nexus Official Android APK (v1.9.11)
           make_latest: true
           overwrite_files: true
           fail_on_unmatched_files: false
           body: |
-            Official Nexus Community Native Android APK (v1.9.10 — Final Gold Master):
+            Official Nexus Community Native Android APK (v1.9.11 — Final Gold Master):
             - ZERO-FAILURE CI BUILD (Concurrency Guard + Clean Asset Overwrite)
             - ULTRA-ECO 2-DOC BEACON MODE + ADAPTIVE BACKGROUND CADENCE (97.8% Firebase & Supabase Quota Saver)
             - INSTANT REAL-TIME PRESENCE SYNC (onResume / onPause WebSocket Hooks -> App & Web 100% Match!)
             - 1-TAP GMAIL OTP AUTO-FILL, Gboard Direct Stickers, Full-Screen Calls & 1-Step Hardware Back Navigation
           files: |
-            Nexus-Official-v1.9.10.apk
+            Nexus-Official-v1.9.11.apk
             Nexus-Official-Latest.apk
