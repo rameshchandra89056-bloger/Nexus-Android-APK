@@ -384,10 +384,10 @@ class CallMonitorService : Service() {
         val awake = pm?.isInteractive ?: true
         val powerSave = (pm?.isPowerSaveMode ?: false) || eco
         return when {
-            powerSave && !awake -> 150000L
-            !awake -> 90000L
-            powerSave -> 65000L
-            else -> 28000L
+            powerSave && !awake -> 180000L
+            !awake -> 125000L
+            powerSave -> 90000L
+            else -> 45000L
         }
     }
 
