@@ -60,7 +60,7 @@ class MonitorWakeReceiver : BroadcastReceiver() {
             } catch (_: Exception) {
             } finally {
                 try { if (wl?.isHeld == true) wl.release() } catch (_: Exception) {}
-                scheduleNextDirectAlarm(context, 60000L)
+                scheduleNextDirectAlarm(context, 90000L)
                 pendingResult.finish()
             }
         }.start()
@@ -146,20 +146,23 @@ class MonitorWakeReceiver : BroadcastReceiver() {
             } finally { bConn.disconnect() }
         } catch (_: Exception) {}
 
-        // 1. Incoming Call Check (Firestore Ring Inbox + Supabase Failover)
-        var callAlerted = false
+        // 1. Incoming Call Check (Firestore Ring Inbox + Supabase ONLY on Firestore 429/error!)
+        var fbCallChecked = false
         try {
             val u = URL("${CallMonitorService.FIRESTORE_BASE}/nexus_ring_inbox/$safeU")
             val c = (u.openConnection() as HttpURLConnection).apply { requestMethod = "GET"; connectTimeout = 3200; readTimeout = 3200 }
             try {
-                if (c.responseCode in 200..299) {
+                val rCode = c.responseCode
+                if (rCode == 404) fbCallChecked = true
+                if (rCode in 200..299) {
+                    fbCallChecked = true
                     val fields = JSONObject(c.inputStream.bufferedReader().use { it.readText() }).optJSONObject("fields")
                     val status = fields?.optJSONObject("status")?.optString("stringValue", "") ?: ""
                     val callId = fields?.optJSONObject("callDocId")?.optString("stringValue", "") ?: ""
                     val upd = if (fields != null) readFsTs(fields, "updatedAt").let { if (it > 0L) it else readFsTs(fields, "createdAt") } else 0L
                     if (status == "ringing" && (System.currentTimeMillis() - upd) in 0..42000L && callId.isNotEmpty() && callId != CallMonitorService.lastAlertedCallId) {
                         CallMonitorService.lastAlertedCallId = callId
-                        callAlerted = true
+                        fbCallChecked = true
                         val caller = fields?.optJSONObject("caller")?.optString("stringValue", "Friend") ?: "Friend"
                         val callerName = fields?.optJSONObject("callerName")?.optString("stringValue", caller) ?: caller
                         val mode = fields?.optJSONObject("mode")?.optString("stringValue", "audio") ?: "audio"
@@ -173,7 +176,7 @@ class MonitorWakeReceiver : BroadcastReceiver() {
                 }
             } finally { c.disconnect() }
         } catch (_: Exception) {}
-        if (!callAlerted) {
+        if (!fbCallChecked) {
             try {
                 val cBody = sbGetWithProxy(ctx, "/nexus_calls_sb?receiver=eq.$safeU&status=eq.ringing&order=updated_at.desc&limit=1")
                 if (cBody.isNotBlank()) {
