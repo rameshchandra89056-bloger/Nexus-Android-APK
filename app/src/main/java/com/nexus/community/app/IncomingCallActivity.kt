@@ -249,6 +249,7 @@ class IncomingCallActivity : AppCompatActivity() {
                     return@scheduleWithFixedDelay
                 }
                 var dismissed = false
+                var fbChecked = false
                 try {
                     val u = URL("${CallMonitorService.FIRESTORE_BASE}/nexus_calls/$callDocId")
                     val c = (u.openConnection() as HttpURLConnection).apply {
@@ -257,14 +258,16 @@ class IncomingCallActivity : AppCompatActivity() {
                         readTimeout = 4000
                     }
                     try {
-                        if (c.responseCode in 200..299) {
+                        val rCode = c.responseCode
+                        if (rCode in 200..299) {
+                            fbChecked = true
                             val txt = c.inputStream.bufferedReader().use { it.readText() }
                             val st = JSONObject(txt).optJSONObject("fields")?.optJSONObject("status")?.optString("stringValue", "") ?: ""
                             if (st == "ended" || st == "declined" || st == "connected") dismissed = true
                         }
                     } finally { c.disconnect() }
                 } catch (_: Exception) {}
-                if (!dismissed) {
+                if (!dismissed && !fbChecked) {
                     try {
                         val encId = java.net.URLEncoder.encode(callDocId, "UTF-8")
                         val sbUrl = URL("${CallMonitorService.SB_PROXY_BASE}/nexus_calls_sb?id=eq.$encId&select=status&limit=1")
