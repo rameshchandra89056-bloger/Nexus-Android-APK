@@ -82,7 +82,7 @@ class MainActivity : AppCompatActivity() {
             return@registerForActivityResult
         }
 
-        val data = result.data!!
+        val data = result.data ?: run { cb.onReceiveValue(null); return@registerForActivityResult }
         val uris = mutableListOf<Uri>()
         val clip = data.clipData
         if (clip != null && clip.itemCount > 0) {
@@ -525,7 +525,7 @@ class MainActivity : AppCompatActivity() {
         fun isNativeApp(): Boolean = true
 
         @JavascriptInterface
-        fun getAppVersion(): String = "1.9.20"
+        fun getAppVersion(): String = "1.9.21"
 
         @JavascriptInterface
         fun areNotificationsEnabled(): Boolean {
