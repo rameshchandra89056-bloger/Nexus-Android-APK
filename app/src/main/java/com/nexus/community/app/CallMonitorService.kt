@@ -446,7 +446,7 @@ class CallMonitorService : Service() {
                 prefs.edit().putLong(KEY_LAST_GRP_TS, initTs).apply()
                 initTs
             }
-            val qPath = "/nexus_group_msgs?select=created_at,room_id,payload&room_id=not.in.(__nexus_follows__,__nexus_presence__,__nexus_official_stories__)&created_at=gt.$lastGrpTs&order=created_at.desc&limit=4"
+            val qPath = "/nexus_group_msgs?select=created_at,room_id,payload&room_id=not.in.(__nexus_follows__,__nexus_presence__,__nexus_official_stories__,__nexus_user_stories__)&created_at=gt.$lastGrpTs&order=created_at.desc&limit=4"
             var code = -1
             var body = ""
             for (baseUrl in arrayOf(SB_PROXY_BASE, SB_DIRECT_BASE)) {
