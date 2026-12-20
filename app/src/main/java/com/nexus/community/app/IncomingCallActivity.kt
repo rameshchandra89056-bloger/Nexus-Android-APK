@@ -249,38 +249,21 @@ class IncomingCallActivity : AppCompatActivity() {
                     return@scheduleWithFixedDelay
                 }
                 var dismissed = false
-                var fbChecked = false
-                try {
-                    val u = URL("${CallMonitorService.FIRESTORE_BASE}/nexus_calls/$callDocId")
-                    val c = (u.openConnection() as HttpURLConnection).apply {
-                        requestMethod = "GET"
-                        connectTimeout = 4000
-                        readTimeout = 4000
-                    }
-                    try {
-                        val rCode = c.responseCode
-                        if (rCode in 200..299) {
-                            fbChecked = true
-                            val txt = c.inputStream.bufferedReader().use { it.readText() }
-                            val st = JSONObject(txt).optJSONObject("fields")?.optJSONObject("status")?.optString("stringValue", "") ?: ""
-                            if (st == "ended" || st == "declined" || st == "connected") dismissed = true
-                        }
-                    } finally { c.disconnect() }
-                } catch (_: Exception) {}
-                if (!dismissed && !fbChecked) {
+                var sbChecked = false
+                if (!CallMonitorService.isSbPaused(this@IncomingCallActivity)) {
                     try {
                         val encId = java.net.URLEncoder.encode(callDocId, "UTF-8")
                         val sbUrl = URL("${CallMonitorService.SB_PROXY_BASE}/nexus_calls_sb?id=eq.$encId&select=status&limit=1")
                         val c2 = (sbUrl.openConnection() as HttpURLConnection).apply {
                             requestMethod = "GET"
                             setRequestProperty("apikey", CallMonitorService.SB_PUB_KEY)
-                            val sbJwt = getSharedPreferences(CallMonitorService.PREFS_NAME, MODE_PRIVATE).getString(CallMonitorService.KEY_SB_TOKEN, "") ?: ""
-                            if (sbJwt.isNotBlank()) setRequestProperty("Authorization", "Bearer $sbJwt")
+                            setRequestProperty("Authorization", "Bearer ${CallMonitorService.SB_PUB_KEY}")
                             connectTimeout = 4000
                             readTimeout = 4000
                         }
                         try {
                             if (c2.responseCode in 200..299) {
+                                sbChecked = true
                                 val arr = org.json.JSONArray(c2.inputStream.bufferedReader().use { it.readText() })
                                 if (arr.length() > 0) {
                                     val st2 = arr.getJSONObject(0).optString("status", "")
@@ -288,6 +271,23 @@ class IncomingCallActivity : AppCompatActivity() {
                                 }
                             }
                         } finally { c2.disconnect() }
+                    } catch (_: Exception) {}
+                }
+                if (!dismissed && !sbChecked) {
+                    try {
+                        val u = URL("${CallMonitorService.FIRESTORE_BASE}/nexus_calls/$callDocId")
+                        val c = (u.openConnection() as HttpURLConnection).apply {
+                            requestMethod = "GET"
+                            connectTimeout = 4000
+                            readTimeout = 4000
+                        }
+                        try {
+                            if (c.responseCode in 200..299) {
+                                val txt = c.inputStream.bufferedReader().use { it.readText() }
+                                val st = JSONObject(txt).optJSONObject("fields")?.optJSONObject("status")?.optString("stringValue", "") ?: ""
+                                if (st == "ended" || st == "declined" || st == "connected") dismissed = true
+                            }
+                        } finally { c.disconnect() }
                     } catch (_: Exception) {}
                 }
                 if (dismissed) {
@@ -321,47 +321,47 @@ class IncomingCallActivity : AppCompatActivity() {
         stopRingAndVibration()
         if (callDocId.isNotBlank()) {
             Thread {
+                // v1.9.22 SUPABASE-PRIMARY DECLINE (works even without JWT!) + Firebase failover backup
+                var sbDeclined = false
                 try {
-                    val patchUrl = URL("${CallMonitorService.FIRESTORE_BASE}/nexus_calls/$callDocId?updateMask.fieldPaths=status&updateMask.fieldPaths=updatedAt")
-                    val conn = (patchUrl.openConnection() as HttpURLConnection).apply {
+                    val encId = java.net.URLEncoder.encode(callDocId, "UTF-8")
+                    val sbUrl = URL("${CallMonitorService.SB_PROXY_BASE}/nexus_calls_sb?id=eq.$encId")
+                    val c2 = (sbUrl.openConnection() as HttpURLConnection).apply {
                         requestMethod = "PATCH"
                         connectTimeout = 5000
                         readTimeout = 5000
                         doOutput = true
+                        setRequestProperty("apikey", CallMonitorService.SB_PUB_KEY)
+                        setRequestProperty("Authorization", "Bearer ${CallMonitorService.SB_PUB_KEY}")
                         setRequestProperty("Content-Type", "application/json")
                     }
-                    val body = JSONObject().put(
-                        "fields",
-                        JSONObject()
-                            .put("status", JSONObject().put("stringValue", "declined"))
-                            .put("updatedAt", JSONObject().put("integerValue", System.currentTimeMillis().toString()))
-                    )
-                    OutputStreamWriter(conn.outputStream).use { it.write(body.toString()) }
-                    conn.responseCode
-                    conn.disconnect()
-                } catch (_: Exception) {
-                }
-                // Also sync Decline to Supabase nexus_calls_sb when Firebase is in 429 failover!
-                try {
-                    val sbJwt = getSharedPreferences(CallMonitorService.PREFS_NAME, MODE_PRIVATE).getString(CallMonitorService.KEY_SB_TOKEN, "") ?: ""
-                    if (sbJwt.isNotBlank()) {
-                        val encId = java.net.URLEncoder.encode(callDocId, "UTF-8")
-                        val sbUrl = URL("https://nexus-community01.vercel.app/sb/rest/v1/nexus_calls_sb?id=eq.$encId")
-                        val c2 = (sbUrl.openConnection() as HttpURLConnection).apply {
+                    try {
+                        val sbBody = JSONObject().put("status", "declined").put("updated_at", System.currentTimeMillis())
+                        OutputStreamWriter(c2.outputStream).use { it.write(sbBody.toString()) }
+                        sbDeclined = c2.responseCode in 200..299
+                    } finally { c2.disconnect() }
+                } catch (_: Exception) {}
+                if (!sbDeclined) {
+                    try {
+                        val patchUrl = URL("${CallMonitorService.FIRESTORE_BASE}/nexus_calls/$callDocId?updateMask.fieldPaths=status&updateMask.fieldPaths=updatedAt")
+                        val conn = (patchUrl.openConnection() as HttpURLConnection).apply {
                             requestMethod = "PATCH"
                             connectTimeout = 5000
                             readTimeout = 5000
                             doOutput = true
-                            setRequestProperty("apikey", "sb_publishable_jpH6tVu1sCNSwLmgvRTxrw_w8xq5thV")
-                            setRequestProperty("Authorization", "Bearer $sbJwt")
                             setRequestProperty("Content-Type", "application/json")
                         }
-                        val sbBody = JSONObject().put("status", "declined").put("updated_at", System.currentTimeMillis())
-                        OutputStreamWriter(c2.outputStream).use { it.write(sbBody.toString()) }
-                        c2.responseCode
-                        c2.disconnect()
-                    }
-                } catch (_: Exception) {
+                        try {
+                            val body = JSONObject().put(
+                                "fields",
+                                JSONObject()
+                                    .put("status", JSONObject().put("stringValue", "declined"))
+                                    .put("updatedAt", JSONObject().put("integerValue", System.currentTimeMillis().toString()))
+                            )
+                            OutputStreamWriter(conn.outputStream).use { it.write(body.toString()) }
+                            conn.responseCode
+                        } finally { conn.disconnect() }
+                    } catch (_: Exception) {}
                 }
             }.start()
         }

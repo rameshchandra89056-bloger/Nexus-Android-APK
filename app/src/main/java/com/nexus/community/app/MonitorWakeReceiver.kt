@@ -115,57 +115,81 @@ class MonitorWakeReceiver : BroadcastReceiver() {
         val cleanU = username.lowercase().trim()
         val safeU = URLEncoder.encode(cleanU, "UTF-8")
 
-        // 0. v1.8.9 INSTANT 300-BYTE APK ALERT BEACON (0.3s even on 0.24 KB/s 4G!)
+        // 0. v1.9.22 ZERO-FIRESTORE-READ SUPABASE-PRIMARY APK ALERT BEACON (0 Firestore reads/day when SB healthy + auto FB failover!)
+        val lastBTs = if (prefs.contains(CallMonitorService.KEY_LAST_BEACON_TS)) {
+            prefs.getLong(CallMonitorService.KEY_LAST_BEACON_TS, System.currentTimeMillis() - 90000L)
+        } else {
+            val initB = System.currentTimeMillis() - 90000L
+            prefs.edit().putLong(CallMonitorService.KEY_LAST_BEACON_TS, initB).apply()
+            initB
+        }
+        val safeDoc = URLEncoder.encode("apk_alert_" + cleanU.replace(Regex("[^a-z0-9_.-]"), ""), "UTF-8")
+        var sbBeaconChecked = false
         try {
-            val lastBTs = if (prefs.contains(CallMonitorService.KEY_LAST_BEACON_TS)) {
-                prefs.getLong(CallMonitorService.KEY_LAST_BEACON_TS, System.currentTimeMillis() - 90000L)
-            } else {
-                val initB = System.currentTimeMillis() - 90000L
-                prefs.edit().putLong(CallMonitorService.KEY_LAST_BEACON_TS, initB).apply()
-                initB
-            }
-            val safeDoc = URLEncoder.encode("apk_alert_" + cleanU.replace(Regex("[^a-z0-9_.-]"), ""), "UTF-8")
-            val bConn = (URL("${CallMonitorService.FIRESTORE_BASE}/nexus_ring_inbox/$safeDoc").openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"; connectTimeout = 3000; readTimeout = 3000
-            }
-            try {
-                if (bConn.responseCode in 200..299) {
-                    val fields = JSONObject(bConn.inputStream.bufferedReader().use { it.readText() }).optJSONObject("fields")
-                    val ts = if (fields != null) readFsTs(fields, "createdAt") else 0L
-                    if (fields != null && ts > lastBTs) {
-                        val bTitle = fields.optJSONObject("title")?.optString("stringValue", "Nexus Community") ?: "Nexus Community"
-                        val bBody = fields.optJSONObject("body")?.optString("stringValue", "New message on Nexus") ?: "New message on Nexus"
-                        val bUrl = fields.optJSONObject("url")?.optString("stringValue", "/") ?: "/"
-                        val bType = fields.optJSONObject("type")?.optString("stringValue", "dm") ?: "dm"
-                        val resolved = if (bUrl.startsWith("https://")) bUrl else (MainActivity.HOME_URL + if (bUrl.startsWith("/")) bUrl else "/$bUrl")
-                        prefs.edit().putLong(CallMonitorService.KEY_LAST_BEACON_TS, ts).apply()
-                        if (bType == "dm") prefs.edit().putLong(CallMonitorService.KEY_LAST_DM_TS, maxOf(prefs.getLong(CallMonitorService.KEY_LAST_DM_TS, 0L), ts)).apply()
-                        fireLockScreenNotif(ctx, bTitle, bBody, resolved, CallMonitorService.NOTIF_DM_ID + ((bTitle + bType).hashCode() and 0xFF))
+            val sbBBody = sbGetWithProxy(ctx, "/nexus_watch_party_sb?select=payload,updated_at&room_id=eq.$safeDoc&limit=1")
+            if (sbBBody.isNotBlank()) {
+                sbBeaconChecked = true
+                val bArr = JSONArray(sbBBody)
+                if (bArr.length() > 0) {
+                    val row = bArr.getJSONObject(0)
+                    val p = row.optJSONObject("payload")
+                    if (p != null) {
+                        val ts = maxOf(row.optLong("updated_at", 0L), p.optLong("createdAt", 0L))
+                        if (ts > lastBTs) {
+                            val bTitle = p.optString("title", "Nexus Community").ifBlank { "Nexus Community" }
+                            val bBody = p.optString("body", "New message on Nexus").ifBlank { "New message on Nexus" }
+                            val bUrl = p.optString("url", "/").ifBlank { "/" }
+                            val bType = p.optString("type", "dm").ifBlank { "dm" }
+                            val resolved = if (bUrl.startsWith("https://")) bUrl else (MainActivity.HOME_URL + if (bUrl.startsWith("/")) bUrl else "/$bUrl")
+                            prefs.edit().putLong(CallMonitorService.KEY_LAST_BEACON_TS, ts).apply()
+                            if (bType == "dm") prefs.edit().putLong(CallMonitorService.KEY_LAST_DM_TS, maxOf(prefs.getLong(CallMonitorService.KEY_LAST_DM_TS, 0L), ts)).apply()
+                            fireLockScreenNotif(ctx, bTitle, bBody, resolved, CallMonitorService.NOTIF_DM_ID + ((bTitle + bType).hashCode() and 0xFF))
+                        }
                     }
                 }
-            } finally { bConn.disconnect() }
+            }
         } catch (_: Exception) {}
-
-        // 1. Incoming Call Check (Firestore Ring Inbox + Supabase ONLY on Firestore 429/error!)
-        var fbCallChecked = false
-        try {
-            val u = URL("${CallMonitorService.FIRESTORE_BASE}/nexus_ring_inbox/$safeU")
-            val c = (u.openConnection() as HttpURLConnection).apply { requestMethod = "GET"; connectTimeout = 3200; readTimeout = 3200 }
+        if (!sbBeaconChecked) {
             try {
-                val rCode = c.responseCode
-                if (rCode == 404) fbCallChecked = true
-                if (rCode in 200..299) {
-                    fbCallChecked = true
-                    val fields = JSONObject(c.inputStream.bufferedReader().use { it.readText() }).optJSONObject("fields")
-                    val status = fields?.optJSONObject("status")?.optString("stringValue", "") ?: ""
-                    val callId = fields?.optJSONObject("callDocId")?.optString("stringValue", "") ?: ""
-                    val upd = if (fields != null) readFsTs(fields, "updatedAt").let { if (it > 0L) it else readFsTs(fields, "createdAt") } else 0L
-                    if (status == "ringing" && (System.currentTimeMillis() - upd) in 0..42000L && callId.isNotEmpty() && callId != CallMonitorService.lastAlertedCallId) {
+                val bConn = (URL("${CallMonitorService.FIRESTORE_BASE}/nexus_ring_inbox/$safeDoc").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"; connectTimeout = 3000; readTimeout = 3000
+                }
+                try {
+                    if (bConn.responseCode in 200..299) {
+                        val fields = JSONObject(bConn.inputStream.bufferedReader().use { it.readText() }).optJSONObject("fields")
+                        val ts = if (fields != null) readFsTs(fields, "createdAt") else 0L
+                        if (fields != null && ts > lastBTs) {
+                            val bTitle = fields.optJSONObject("title")?.optString("stringValue", "Nexus Community") ?: "Nexus Community"
+                            val bBody = fields.optJSONObject("body")?.optString("stringValue", "New message on Nexus") ?: "New message on Nexus"
+                            val bUrl = fields.optJSONObject("url")?.optString("stringValue", "/") ?: "/"
+                            val bType = fields.optJSONObject("type")?.optString("stringValue", "dm") ?: "dm"
+                            val resolved = if (bUrl.startsWith("https://")) bUrl else (MainActivity.HOME_URL + if (bUrl.startsWith("/")) bUrl else "/$bUrl")
+                            prefs.edit().putLong(CallMonitorService.KEY_LAST_BEACON_TS, ts).apply()
+                            if (bType == "dm") prefs.edit().putLong(CallMonitorService.KEY_LAST_DM_TS, maxOf(prefs.getLong(CallMonitorService.KEY_LAST_DM_TS, 0L), ts)).apply()
+                            fireLockScreenNotif(ctx, bTitle, bBody, resolved, CallMonitorService.NOTIF_DM_ID + ((bTitle + bType).hashCode() and 0xFF))
+                        }
+                    }
+                } finally { bConn.disconnect() }
+            } catch (_: Exception) {}
+        }
+
+        // 1. Incoming Call Check (v1.9.22 SUPABASE-PRIMARY FIRST -> Firestore ONLY on Supabase failure!)
+        var sbCallChecked = false
+        try {
+            val cBody = sbGetWithProxy(ctx, "/nexus_calls_sb?receiver=eq.$safeU&status=eq.ringing&order=updated_at.desc&limit=1")
+            if (cBody.isNotBlank()) {
+                sbCallChecked = true
+                val cArr = JSONArray(cBody)
+                if (cArr.length() > 0) {
+                    val row = cArr.getJSONObject(0)
+                    val callId = row.optString("id", "")
+                    val upd = row.optLong("updated_at", 0L)
+                    if (callId.isNotEmpty() && (System.currentTimeMillis() - upd) in 0..42000L && callId != CallMonitorService.lastAlertedCallId) {
                         CallMonitorService.lastAlertedCallId = callId
-                        fbCallChecked = true
-                        val caller = fields?.optJSONObject("caller")?.optString("stringValue", "Friend") ?: "Friend"
-                        val callerName = fields?.optJSONObject("callerName")?.optString("stringValue", caller) ?: caller
-                        val mode = fields?.optJSONObject("mode")?.optString("stringValue", "audio") ?: "audio"
+                        val p = row.optJSONObject("payload")
+                        val caller = row.optString("caller", "Friend")
+                        val callerName = p?.optString("callerName", caller) ?: caller
+                        val mode = p?.optString("mode", "audio") ?: "audio"
                         val callIntent = Intent(ctx, IncomingCallActivity::class.java).apply {
                             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
                             putExtra("callDocId", callId); putExtra("caller", caller); putExtra("callerName", callerName); putExtra("mode", mode)
@@ -174,23 +198,23 @@ class MonitorWakeReceiver : BroadcastReceiver() {
                         fireLockScreenNotif(ctx, if (mode == "video") "Nexus Video Call" else "Nexus Voice Call", "$callerName is calling you...", "${MainActivity.HOME_URL}/dm/$caller", CallMonitorService.NOTIF_CALL_ID)
                     }
                 }
-            } finally { c.disconnect() }
+            }
         } catch (_: Exception) {}
-        if (!fbCallChecked) {
+        if (!sbCallChecked) {
             try {
-                val cBody = sbGetWithProxy(ctx, "/nexus_calls_sb?receiver=eq.$safeU&status=eq.ringing&order=updated_at.desc&limit=1")
-                if (cBody.isNotBlank()) {
-                    val cArr = JSONArray(cBody)
-                    if (cArr.length() > 0) {
-                        val row = cArr.getJSONObject(0)
-                        val callId = row.optString("id", "")
-                        val upd = row.optLong("updated_at", 0L)
-                        if (callId.isNotEmpty() && (System.currentTimeMillis() - upd) in 0..42000L && callId != CallMonitorService.lastAlertedCallId) {
+                val u = URL("${CallMonitorService.FIRESTORE_BASE}/nexus_ring_inbox/$safeU")
+                val c = (u.openConnection() as HttpURLConnection).apply { requestMethod = "GET"; connectTimeout = 3200; readTimeout = 3200 }
+                try {
+                    if (c.responseCode in 200..299) {
+                        val fields = JSONObject(c.inputStream.bufferedReader().use { it.readText() }).optJSONObject("fields")
+                        val status = fields?.optJSONObject("status")?.optString("stringValue", "") ?: ""
+                        val callId = fields?.optJSONObject("callDocId")?.optString("stringValue", "") ?: ""
+                        val upd = if (fields != null) readFsTs(fields, "updatedAt").let { if (it > 0L) it else readFsTs(fields, "createdAt") } else 0L
+                        if (status == "ringing" && (System.currentTimeMillis() - upd) in 0..42000L && callId.isNotEmpty() && callId != CallMonitorService.lastAlertedCallId) {
                             CallMonitorService.lastAlertedCallId = callId
-                            val p = row.optJSONObject("payload")
-                            val caller = row.optString("caller", "Friend")
-                            val callerName = p?.optString("callerName", caller) ?: caller
-                            val mode = p?.optString("mode", "audio") ?: "audio"
+                            val caller = fields?.optJSONObject("caller")?.optString("stringValue", "Friend") ?: "Friend"
+                            val callerName = fields?.optJSONObject("callerName")?.optString("stringValue", caller) ?: caller
+                            val mode = fields?.optJSONObject("mode")?.optString("stringValue", "audio") ?: "audio"
                             val callIntent = Intent(ctx, IncomingCallActivity::class.java).apply {
                                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
                                 putExtra("callDocId", callId); putExtra("caller", caller); putExtra("callerName", callerName); putExtra("mode", mode)
@@ -199,24 +223,24 @@ class MonitorWakeReceiver : BroadcastReceiver() {
                             fireLockScreenNotif(ctx, if (mode == "video") "Nexus Video Call" else "Nexus Voice Call", "$callerName is calling you...", "${MainActivity.HOME_URL}/dm/$caller", CallMonitorService.NOTIF_CALL_ID)
                         }
                     }
-                }
+                } finally { c.disconnect() }
             } catch (_: Exception) {}
         }
 
-        // v1.9.0 QUOTA SHIELD: Beacon (step 0) + Call Ring (step 1) already cover 100% of DMs, Groups, Calls, Posts & Activity in just 2 reads!
-        // Skip heavy 65-read collection scans on every alarm wake so Firebase 50k/day quota NEVER runs out!
+        // v1.9.22 QUOTA SHIELD: Supabase Beacon (step 0) + Call Ring (step 1) cover 100% of alerts with 0 Firestore reads!
         val wakeCycle = prefs.getLong("nx_wake_cycle_cnt", 0L) + 1L
         prefs.edit().putLong("nx_wake_cycle_cnt", wakeCycle).apply()
         if (wakeCycle % 15L != 0L) return
 
-        // 2. 1:1 DM Safety-Net Check (runs once every ~15 min only)
+        // 2. 1:1 DM Safety-Net Check (runs once every ~30 min; Firestore ONLY if Supabase failed!)
         val lastDmTs = prefs.getLong(CallMonitorService.KEY_LAST_DM_TS, System.currentTimeMillis() - 90000L)
-        var dmNotified = false
+        var sbDmResponded = false
         try {
             val flatU = cleanU.replace(Regex("[_.-]+"), "")
             val toFilter = if (flatU.isNotEmpty() && flatU != cleanU) "to_user=in.($safeU,${URLEncoder.encode(flatU, "UTF-8")})" else "to_user=eq.$safeU"
             val body = sbGetWithProxy(ctx, "/nexus_dms?select=created_at,from_user,payload&$toFilter&created_at=gt.$lastDmTs&order=created_at.desc&limit=6")
             if (body.isNotBlank()) {
+                sbDmResponded = true
                 val arr = JSONArray(body)
                 var maxTs = lastDmTs; var bFrom = ""; var bName = ""; var bTxt = ""
                 for (i in 0 until arr.length()) {
@@ -240,12 +264,11 @@ class MonitorWakeReceiver : BroadcastReceiver() {
                 if (maxTs > lastDmTs && bFrom.isNotBlank()) {
                     prefs.edit().putLong(CallMonitorService.KEY_LAST_DM_TS, maxTs).apply()
                     fireLockScreenNotif(ctx, bName, bTxt, "${MainActivity.HOME_URL}/dm/${URLEncoder.encode(bFrom, "UTF-8")}", CallMonitorService.NOTIF_DM_ID + (bFrom.hashCode() and 0xFF))
-                    dmNotified = true
                 }
             }
         } catch (_: Exception) {}
 
-        if (!dmNotified) {
+        if (!sbDmResponded) {
             try {
                 val url = URL("${CallMonitorService.FIRESTORE_BASE}:runQuery")
                 val flatU2 = cleanU.replace(Regex("[_.-]+"), "")

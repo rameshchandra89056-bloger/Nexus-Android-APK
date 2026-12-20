@@ -410,7 +410,7 @@ class CallMonitorService : Service() {
 
         val cycle = ++pollCycleCounter
         val nowMs = System.currentTimeMillis()
-        // v1.9.19 ZERO-FIRESTORE-READ SUPABASE-PRIMARY BEACON MODE (0 Firestore reads/day while Supabase healthy + auto Firebase failover!)
+        // v1.9.22 ZERO-FIRESTORE-READ SUPABASE-PRIMARY BEACON MODE (0 Firestore reads/day while Supabase healthy + auto Firebase failover!)
         val sbOkNow = !isSbPaused(this)
         if (sbOkNow) {
             val sbBeaconOk = pollSupabaseApkAlertBeacon(username)
@@ -548,22 +548,33 @@ class CallMonitorService : Service() {
                 initTs
             }
             val safeDoc = URLEncoder.encode("apk_alert_" + username.lowercase().trim().replace(Regex("[^a-z0-9_.-]"), ""), "UTF-8")
-            val sbUrl = URL("$SB_PROXY_BASE/nexus_watch_party_sb?select=payload,updated_at&room_id=eq.$safeDoc&limit=1")
-            val c = (sbUrl.openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                setRequestProperty("apikey", SB_PUB_KEY)
-                setRequestProperty("Authorization", "Bearer $SB_PUB_KEY")
-                connectTimeout = 4000
-                readTimeout = 4000
+            var rawJson = ""
+            for (baseUrl in arrayOf(SB_PROXY_BASE, SB_DIRECT_BASE)) {
+                try {
+                    val c = (URL("$baseUrl/nexus_watch_party_sb?select=payload,updated_at&room_id=eq.$safeDoc&limit=1").openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        setRequestProperty("apikey", SB_PUB_KEY)
+                        setRequestProperty("Authorization", "Bearer $SB_PUB_KEY")
+                        connectTimeout = 3500
+                        readTimeout = 3500
+                    }
+                    try {
+                        val code = c.responseCode
+                        if (code == 402 || code == 403 || code == 429 || code == 503 || code == 544) {
+                            sbQuotaPausedUntilMs = System.currentTimeMillis() + 10L * 60L * 1000L
+                            markSbPaused(this)
+                            return false
+                        }
+                        if (code in 200..299) {
+                            rawJson = c.inputStream.bufferedReader().use { it.readText() }
+                            break
+                        }
+                    } finally { c.disconnect() }
+                } catch (_: Exception) {}
             }
-            try {
-                val code = c.responseCode
-                if (code == 402 || code == 403 || code == 429 || code >= 500) {
-                    sbQuotaPausedUntilMs = System.currentTimeMillis() + 10L * 60L * 1000L
-                    return false
-                }
-                if (code !in 200..299) return false
-                val arr = JSONArray(c.inputStream.bufferedReader().use { it.readText() })
+            if (rawJson.isBlank()) return false
+            run {
+                val arr = JSONArray(rawJson)
                 if (arr.length() == 0) return true
                 val row = arr.getJSONObject(0)
                 val p = row.optJSONObject("payload") ?: return true
@@ -602,7 +613,7 @@ class CallMonitorService : Service() {
                     (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(nid, nb.build())
                 }
                 return true
-            } finally { c.disconnect() }
+            }
         } catch (_: Exception) { return false }
     }
 
