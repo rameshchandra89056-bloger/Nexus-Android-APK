@@ -177,15 +177,8 @@ class MainActivity : AppCompatActivity() {
         setIntent(intent)
         val url = extractTargetUrl(intent)
         if (!url.isNullOrBlank()) {
-            val isAuthCallback = url.contains("nx_handoff_at=") || url.contains("access_token=") || url.contains("token_hash=") || url.contains("code=")
             val cur = webView.url ?: ""
-            if (isAuthCallback && cur.startsWith(HOME_URL)) {
-                val safeJsUrl = org.json.JSONObject.quote(url)
-                webView.evaluateJavascript(
-                    "(function(){try{localStorage.setItem('nx_force_acc_switch_ts',String(Date.now()));}catch(e){}if(window.__nxConsumeNativeAuthUrl){window.__nxConsumeNativeAuthUrl($safeJsUrl);return;}window.location.href=$safeJsUrl;})();",
-                    null
-                )
-            } else if (cur.startsWith(HOME_URL) && url.startsWith(HOME_URL)) {
+            if (cur.startsWith(HOME_URL) && url.startsWith(HOME_URL)) {
                 val safeJsUrl = org.json.JSONObject.quote(url)
                 webView.evaluateJavascript(
                     "(function(){if(window.__nxHandleNativeDeepLink&&window.__nxHandleNativeDeepLink($safeJsUrl))return;window.location.href=$safeJsUrl;})();",
@@ -236,6 +229,7 @@ class MainActivity : AppCompatActivity() {
     override fun onPause() {
         isForeground = false
         lastPausedAtMs = System.currentTimeMillis()
+        try { webView.evaluateJavascript("window.__nxOnAppBackground && window.__nxOnAppBackground();", null) } catch (_: Exception) {}
         webView.onPause()
         // v1.7.0: 20s grace delay before pausing JS timers so switching to Gmail (for OTP) or quick chats never drops WebSockets!
         webView.removeCallbacks(bgTimerPauseRunnable)
