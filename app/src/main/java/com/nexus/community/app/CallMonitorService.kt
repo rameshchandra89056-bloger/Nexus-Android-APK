@@ -44,7 +44,7 @@ class CallMonitorService : Service() {
     companion object {
         const val CHANNEL_BG = "nexus_bg_service"
         const val CHANNEL_CALL = "nexus_incoming_call_v140"
-        const val CHANNEL_DM = "nexus_dm_alerts_v189"
+        const val CHANNEL_DM = "nexus_dm_alerts_v1928"
         const val ACTION_DOZE_HEARTBEAT = "com.nexus.community.app.ACTION_DOZE_HEARTBEAT"
         const val ACTION_RESTART_MONITOR = "com.nexus.community.app.ACTION_RESTART_MONITOR"
         const val NOTIF_BG_ID = 1001
@@ -384,10 +384,10 @@ class CallMonitorService : Service() {
         val awake = pm?.isInteractive ?: true
         val powerSave = (pm?.isPowerSaveMode ?: false) || eco
         return when {
-            powerSave && !awake -> 180000L
-            !awake -> 125000L
-            powerSave -> 90000L
-            else -> 45000L
+            powerSave && !awake -> 90000L
+            !awake -> 25000L
+            powerSave -> 45000L
+            else -> 12000L
         }
     }
 
@@ -410,7 +410,7 @@ class CallMonitorService : Service() {
 
         val cycle = ++pollCycleCounter
         val nowMs = System.currentTimeMillis()
-        // v1.9.27 ZERO-FIRESTORE-READ SUPABASE-PRIMARY BEACON MODE (0 Firestore reads/day while Supabase healthy + auto Firebase failover!)
+        // v1.9.28 ZERO-FIRESTORE-READ SUPABASE-PRIMARY BEACON MODE (0 Firestore reads/day while Supabase healthy + auto Firebase failover!)
         val sbOkNow = !isSbPaused(this)
         if (sbOkNow) {
             val sbBeaconOk = pollSupabaseApkAlertBeacon(username)
@@ -421,14 +421,14 @@ class CallMonitorService : Service() {
             pollFirestoreApkAlertBeacon(username)
             pollFirestoreRingInbox(username)
         }
-        // 3. Rare safety-net fallback ONLY once every 20 cycles (~10-30 min) with tiny limits (NEVER burns 50k quota!)
-        if (cycle % 20L == 0L) {
-            if (!isSbPaused(this)) {
+        // 3. Direct Supabase DM/Group check every 3rd cycle (~36s) with 0 Firestore reads; Firestore fallback only every 20th cycle if SB paused!
+        if (!isSbPaused(this)) {
+            if (cycle % 3L == 0L) {
                 pollSupabaseDmNotificationSafely(username)
                 pollSupabaseGroupNotificationSafely(username)
-            } else if (nowMs >= quotaPausedUntilMs) {
-                pollFirestoreDmNotificationSafely(username)
             }
+        } else if (cycle % 20L == 0L && nowMs >= quotaPausedUntilMs) {
+            pollFirestoreDmNotificationSafely(username)
         }
     }
 
@@ -547,11 +547,18 @@ class CallMonitorService : Service() {
                 prefs.edit().putLong(KEY_LAST_BEACON_TS, initTs).apply()
                 initTs
             }
-            val safeDoc = URLEncoder.encode("apk_alert_" + username.lowercase().trim().replace(Regex("[^a-z0-9_.-]"), ""), "UTF-8")
+            val cleanHandle = username.lowercase().trim().replace(Regex("[^a-z0-9_.-]"), "")
+            val flatHandle = cleanHandle.replace(Regex("[_.-]+"), "")
+            val safeDoc = URLEncoder.encode("apk_alert_$cleanHandle", "UTF-8")
+            val roomFilter = if (flatHandle.isNotEmpty() && flatHandle != cleanHandle) {
+                "room_id=in.($safeDoc,${URLEncoder.encode("apk_alert_$flatHandle", "UTF-8")})"
+            } else {
+                "room_id=eq.$safeDoc"
+            }
             var rawJson = ""
             for (baseUrl in arrayOf(SB_PROXY_BASE, SB_DIRECT_BASE)) {
                 try {
-                    val c = (URL("$baseUrl/nexus_watch_party_sb?select=payload,updated_at&room_id=eq.$safeDoc&limit=1").openConnection() as HttpURLConnection).apply {
+                    val c = (URL("$baseUrl/nexus_watch_party_sb?select=payload,updated_at&$roomFilter&order=updated_at.desc&limit=1").openConnection() as HttpURLConnection).apply {
                         requestMethod = "GET"
                         setRequestProperty("apikey", SB_PUB_KEY)
                         setRequestProperty("Authorization", "Bearer $SB_PUB_KEY")
