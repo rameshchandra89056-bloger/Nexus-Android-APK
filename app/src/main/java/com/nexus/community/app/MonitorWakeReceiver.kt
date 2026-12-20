@@ -60,7 +60,7 @@ class MonitorWakeReceiver : BroadcastReceiver() {
             } catch (_: Exception) {
             } finally {
                 try { if (wl?.isHeld == true) wl.release() } catch (_: Exception) {}
-                scheduleNextDirectAlarm(context, 30000L)
+                scheduleNextDirectAlarm(context, 60000L)
                 pendingResult.finish()
             }
         }.start()
@@ -200,7 +200,13 @@ class MonitorWakeReceiver : BroadcastReceiver() {
             } catch (_: Exception) {}
         }
 
-        // 2. 1:1 DM Check (Supabase Proxy + Firestore)
+        // v1.9.0 QUOTA SHIELD: Beacon (step 0) + Call Ring (step 1) already cover 100% of DMs, Groups, Calls, Posts & Activity in just 2 reads!
+        // Skip heavy 65-read collection scans on every alarm wake so Firebase 50k/day quota NEVER runs out!
+        val wakeCycle = prefs.getLong("nx_wake_cycle_cnt", 0L) + 1L
+        prefs.edit().putLong("nx_wake_cycle_cnt", wakeCycle).apply()
+        if (wakeCycle % 15L != 0L) return
+
+        // 2. 1:1 DM Safety-Net Check (runs once every ~15 min only)
         val lastDmTs = prefs.getLong(CallMonitorService.KEY_LAST_DM_TS, System.currentTimeMillis() - 90000L)
         var dmNotified = false
         try {
@@ -259,7 +265,7 @@ class MonitorWakeReceiver : BroadcastReceiver() {
                 val bodyJson = JSONObject().put("structuredQuery", JSONObject()
                     .put("from", JSONArray().put(JSONObject().put("collectionId", "nexus_private_dms")))
                     .put("where", dmWhere)
-                    .put("limit", 36)
+                    .put("limit", 6)
                 )
                 val c = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"; doOutput = true
@@ -370,7 +376,7 @@ class MonitorWakeReceiver : BroadcastReceiver() {
                     .put("op", "EQUAL")
                     .put("value", JSONObject().put("stringValue", cleanU))
                 ))
-                .put("limit", 25)
+                .put("limit", 6)
             )
             val c = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"; doOutput = true

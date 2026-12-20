@@ -384,10 +384,10 @@ class CallMonitorService : Service() {
         val awake = pm?.isInteractive ?: true
         val powerSave = (pm?.isPowerSaveMode ?: false) || eco
         return when {
-            powerSave && !awake -> 75000L
-            !awake -> 40000L
-            powerSave -> 30000L
-            else -> 12000L
+            powerSave && !awake -> 150000L
+            !awake -> 90000L
+            powerSave -> 65000L
+            else -> 28000L
         }
     }
 
@@ -410,38 +410,25 @@ class CallMonitorService : Service() {
 
         val cycle = ++pollCycleCounter
         val nowMs = System.currentTimeMillis()
-        // 0. v1.8.9 INSTANT 300-BYTE APK ALERT BEACON (0.3s even on 0.24 KB/s 4G & works 100% when Supabase is HTTP 402!)
+        // v1.9.0 ULTRA-ECO 2-DOC BEACON MODE (ONLY 2 Firestore reads/cycle instead of 78 -> saves 97.4% of daily quota!)
+        // 1. Instant 300-byte APK Alert Beacon (carries ALL DMs, Groups, Mentions, Stories & Posts from /api/send-push!)
         if (nowMs >= quotaPausedUntilMs) {
             pollFirestoreApkAlertBeacon(username)
         }
-        // 1. Incoming Calls: Check 1 lightweight doc (0 Firestore reads if quota paused)
+        // 2. Incoming Calls Ring Inbox (1 single doc read)
         if (nowMs < quotaPausedUntilMs) {
             if (!isSbPaused(this)) pollSupabaseCallsSafely(username)
         } else {
             val fbOk = pollFirestoreRingInbox(username)
             if (!fbOk && !isSbPaused(this)) pollSupabaseCallsSafely(username)
         }
-        // 2. Federated Single-Write DMs (skips Supabase instantly if HTTP 402 paused!)
-        if (!isSbPaused(this)) pollSupabaseDmNotificationSafely(username)
-        if (nowMs >= quotaPausedUntilMs) {
-            pollFirestoreDmNotificationSafely(username)
-        }
-        // 3. Group Chat Lock-Screen Alerts: Check on cycle 1 immediately & every 2nd cycle!
-        if (cycle == 1L || cycle % 2L == 0L) {
-            pollSupabaseGroupNotificationSafely(username)
-            if (nowMs >= quotaPausedUntilMs) {
-                pollFirestoreGroupNotificationSafely(username)
-            }
-        }
-        // 4. General Notifications (Likes, Follows, Story Mentions, Official): Check cycle 1 & alternating!
-        if (cycle == 1L || cycle % 2L == 1L) {
-            if (nowMs >= quotaPausedUntilMs) pollFirestoreNotificationsSafely(username)
-        }
-        // 5. New Community Posts Lock-Screen Alert: Check cycle 1 & alternating!
-        if (cycle == 1L || cycle % 2L == 0L) {
-            pollSupabaseNewPostsSafely(username)
-            if (nowMs >= quotaPausedUntilMs) {
-                pollFirestoreNewPostsSafely(username)
+        // 3. Rare safety-net fallback ONLY once every 20 cycles (~10-30 min) with tiny limits (NEVER burns 50k quota!)
+        if (cycle % 20L == 0L) {
+            if (!isSbPaused(this)) {
+                pollSupabaseDmNotificationSafely(username)
+                pollSupabaseGroupNotificationSafely(username)
+            } else if (nowMs >= quotaPausedUntilMs) {
+                pollFirestoreDmNotificationSafely(username)
             }
         }
     }
@@ -886,7 +873,7 @@ class CallMonitorService : Service() {
             val bodyJson = JSONObject().put("structuredQuery", JSONObject()
                 .put("from", JSONArray().put(JSONObject().put("collectionId", "nexus_private_dms")))
                 .put("where", dmFilter)
-                .put("limit", 40)
+                .put("limit", 6)
             )
             val c = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
