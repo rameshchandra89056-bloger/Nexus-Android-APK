@@ -272,7 +272,7 @@ class IncomingCallActivity : AppCompatActivity() {
                             requestMethod = "GET"
                             setRequestProperty("apikey", CallMonitorService.SB_PUB_KEY)
                             val sbJwt = getSharedPreferences(CallMonitorService.PREFS_NAME, MODE_PRIVATE).getString(CallMonitorService.KEY_SB_TOKEN, "") ?: ""
-                            setRequestProperty("Authorization", "Bearer ${if (sbJwt.isNotBlank()) sbJwt else CallMonitorService.SB_PUB_KEY}")
+                            if (sbJwt.isNotBlank()) setRequestProperty("Authorization", "Bearer $sbJwt")
                             connectTimeout = 4000
                             readTimeout = 4000
                         }
