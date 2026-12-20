@@ -122,8 +122,15 @@ class MainActivity : AppCompatActivity() {
         AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO)
         super.onCreate(savedInstanceState)
 
+        val savedTheme = getSharedPreferences(CallMonitorService.PREFS_NAME, MODE_PRIVATE)
+            .getString("app_theme_mode", "light") ?: "light"
+        val initBgHex = when (savedTheme) {
+            "dark" -> "#090D16"
+            "ocean" -> "#071428"
+            else -> "#F8FAFC"
+        }
         val container = FrameLayout(this).apply {
-            setBackgroundColor(Color.parseColor("#F8FAFC"))
+            setBackgroundColor(Color.parseColor(initBgHex))
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -131,7 +138,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         webView = NexusRichWebView(this).apply {
-            setBackgroundColor(Color.parseColor("#F8FAFC"))
+            setBackgroundColor(Color.parseColor(initBgHex))
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
@@ -139,13 +146,20 @@ class MainActivity : AppCompatActivity() {
         }
         container.addView(webView)
         setContentView(container)
+        applyNativeSystemBars(savedTheme)
 
         configureWebView()
         requestStartupPermissions()
         setupHardwareBackNavigation()
 
         checkBiometricAppLockIfEnabled()
-        val initialUrl = extractTargetUrl(intent) ?: HOME_URL
+        val rawInitUrl = extractTargetUrl(intent)
+        val initialUrl = if (!rawInitUrl.isNullOrBlank() && isApkDownloadUrl(rawInitUrl)) {
+            triggerExternalApkDownload(rawInitUrl)
+            HOME_URL
+        } else {
+            rawInitUrl ?: HOME_URL
+        }
         // v1.8.0 ZERO-RECONNECT-SCREEN BOOT: If network is offline/weak on launch, open cached app immediately!
         val cmInit = try { getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager } catch (_: Exception) { null }
         val netCaps = try { cmInit?.getNetworkCapabilities(cmInit.activeNetwork) } catch (_: Exception) { null }
@@ -173,11 +187,67 @@ class MainActivity : AppCompatActivity() {
         return null
     }
 
+    private fun isApkDownloadUrl(rawUrl: String): Boolean {
+        val low = rawUrl.lowercase().trim()
+        return low.contains("/download-apk") || low.contains("/latest-apk") || low.contains("/api/download-apk") || low.endsWith(".apk")
+    }
+
+    private fun triggerExternalApkDownload(rawUrl: String) {
+        val directApk = if (rawUrl.lowercase().endsWith(".apk")) {
+            rawUrl
+        } else {
+            "https://github.com/rameshchandra89056-bloger/Nexus-Android-APK/releases/latest/download/Nexus-Official-Latest.apk"
+        }
+        try {
+            val req = DownloadManager.Request(Uri.parse(directApk)).apply {
+                setMimeType("application/vnd.android.package-archive")
+                setTitle("Nexus-Official-Latest.apk")
+                setDescription("Downloading Nexus Official Update...")
+                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "Nexus-Official-Latest.apk")
+            }
+            val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            dm.enqueue(req)
+            Toast.makeText(this, "Downloading Nexus Official APK update...", Toast.LENGTH_LONG).show()
+        } catch (_: Exception) {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(directApk)))
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun applyNativeSystemBars(themeMode: String) {
+        try {
+            val clean = themeMode.lowercase().trim()
+            val isLight = (clean != "dark" && clean != "ocean")
+            val barHex = when (clean) {
+                "dark" -> "#0F172A"
+                "ocean" -> "#0A1B33"
+                else -> "#FFFFFF"
+            }
+            val bgHex = when (clean) {
+                "dark" -> "#090D16"
+                "ocean" -> "#071428"
+                else -> "#F8FAFC"
+            }
+            window.statusBarColor = Color.parseColor(barHex)
+            window.navigationBarColor = Color.parseColor(barHex)
+            if (::webView.isInitialized) webView.setBackgroundColor(Color.parseColor(bgHex))
+            val ctrl = WindowCompat.getInsetsController(window, window.decorView)
+            ctrl.isAppearanceLightStatusBars = isLight
+            ctrl.isAppearanceLightNavigationBars = isLight
+        } catch (_: Exception) {}
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         val url = extractTargetUrl(intent)
         if (!url.isNullOrBlank()) {
+            if (isApkDownloadUrl(url)) {
+                triggerExternalApkDownload(url)
+                return
+            }
             val cur = webView.url ?: ""
             if (cur.startsWith(HOME_URL) && url.startsWith(HOME_URL)) {
                 val safeJsUrl = org.json.JSONObject.quote(url)
@@ -299,6 +369,10 @@ class MainActivity : AppCompatActivity() {
                     "firebaseapp.com",
                     "googleapis.com"
                 )
+                if (isApkDownloadUrl(uri.toString())) {
+                    triggerExternalApkDownload(uri.toString())
+                    return true
+                }
                 if (uri.scheme == "https" && inAppHosts.any { host == it || host.endsWith(".$it") }) {
                     return false
                 }
@@ -526,7 +600,7 @@ class MainActivity : AppCompatActivity() {
         fun isNativeApp(): Boolean = true
 
         @JavascriptInterface
-        fun getAppVersion(): String = "1.9.23"
+        fun getAppVersion(): String = "1.9.24"
 
         @JavascriptInterface
         fun areNotificationsEnabled(): Boolean {
@@ -668,28 +742,12 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun setSystemBarsTheme(themeMode: String) {
-            runOnUiThread {
-                try {
-                    val clean = themeMode.lowercase().trim()
-                    val isLight = (clean != "dark" && clean != "ocean")
-                    val barHex = when (clean) {
-                        "dark" -> "#0F172A"
-                        "ocean" -> "#0A1B33"
-                        else -> "#FFFFFF"
-                    }
-                    val bgHex = when (clean) {
-                        "dark" -> "#090D16"
-                        "ocean" -> "#071428"
-                        else -> "#F8FAFC"
-                    }
-                    window.statusBarColor = Color.parseColor(barHex)
-                    window.navigationBarColor = Color.parseColor(barHex)
-                    webView.setBackgroundColor(Color.parseColor(bgHex))
-                    val ctrl = WindowCompat.getInsetsController(window, window.decorView)
-                    ctrl.isAppearanceLightStatusBars = isLight
-                    ctrl.isAppearanceLightNavigationBars = isLight
-                } catch (_: Exception) {}
-            }
+            val clean = themeMode.lowercase().trim().let { if (it == "dark" || it == "ocean") it else "light" }
+            try {
+                getSharedPreferences(CallMonitorService.PREFS_NAME, MODE_PRIVATE)
+                    .edit().putString("app_theme_mode", clean).apply()
+            } catch (_: Exception) {}
+            runOnUiThread { applyNativeSystemBars(clean) }
         }
 
         @JavascriptInterface
