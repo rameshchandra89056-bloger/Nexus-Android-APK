@@ -320,6 +320,8 @@ class MainActivity : AppCompatActivity() {
         s.allowFileAccess = true
         s.allowContentAccess = true
         s.mediaPlaybackRequiresUserGesture = false
+        s.javaScriptCanOpenWindowsAutomatically = true
+        s.setSupportMultipleWindows(true)
         s.useWideViewPort = true
         s.loadWithOverviewMode = true
         s.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
@@ -442,6 +444,41 @@ class MainActivity : AppCompatActivity() {
         }
 
         webView.webChromeClient = object : WebChromeClient() {
+            override fun onCreateWindow(
+                view: WebView?,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: android.os.Message?
+            ): Boolean {
+                val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                val tempWv = WebView(this@MainActivity)
+                tempWv.webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(v: WebView?, req: WebResourceRequest?): Boolean {
+                        val u = req?.url ?: return true
+                        val uStr = u.toString()
+                        val h = (u.host ?: "").lowercase()
+                        try {
+                            when {
+                                isApkDownloadUrl(uStr) -> triggerExternalApkDownload(uStr)
+                                u.scheme == "https" && (h == "accounts.google.com" || uStr.contains("/auth/v1/authorize")) -> {
+                                    val cp = CustomTabColorSchemeParams.Builder().setToolbarColor(Color.parseColor("#10B981")).build()
+                                    CustomTabsIntent.Builder().setDefaultColorSchemeParams(cp).setShowTitle(true).build().launchUrl(this@MainActivity, u)
+                                }
+                                uStr.startsWith(HOME_URL) -> webView.loadUrl(uStr)
+                                u.scheme == "https" || u.scheme == "http" || u.scheme == "tel" || u.scheme == "mailto" || u.scheme == "whatsapp" -> {
+                                    startActivity(Intent(Intent.ACTION_VIEW, u))
+                                }
+                            }
+                        } catch (_: Exception) {}
+                        try { v?.destroy() } catch (_: Exception) {}
+                        return true
+                    }
+                }
+                transport.webView = tempWv
+                resultMsg.sendToTarget()
+                return true
+            }
+
             override fun onShowFileChooser(
                 wv: WebView?,
                 filePathCb: ValueCallback<Array<Uri>>?,
@@ -600,7 +637,7 @@ class MainActivity : AppCompatActivity() {
         fun isNativeApp(): Boolean = true
 
         @JavascriptInterface
-        fun getAppVersion(): String = "1.9.24"
+        fun getAppVersion(): String = "1.9.25"
 
         @JavascriptInterface
         fun areNotificationsEnabled(): Boolean {
