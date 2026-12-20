@@ -60,7 +60,7 @@ class MonitorWakeReceiver : BroadcastReceiver() {
             } catch (_: Exception) {
             } finally {
                 try { if (wl?.isHeld == true) wl.release() } catch (_: Exception) {}
-                scheduleNextDirectAlarm(context, 90000L)
+                val ecoWake = prefs.getBoolean(CallMonitorService.KEY_BATTERY_ECO, false); scheduleNextDirectAlarm(context, if (ecoWake) 180000L else 120000L)
                 pendingResult.finish()
             }
         }.start()
@@ -303,11 +303,13 @@ class MonitorWakeReceiver : BroadcastReceiver() {
             } catch (_: Exception) {}
         }
 
-        // 3. Group Chat Check (Supabase Proxy)
+        // 3. Group Chat Check (Single-Active Cloud: Supabase Proxy -> Firestore ONLY if SB failed!)
+        var sbGrpResponded = false
         try {
             val lastGrpTs = prefs.getLong(CallMonitorService.KEY_LAST_GRP_TS, System.currentTimeMillis() - 90000L)
             val body = sbGetWithProxy(ctx, "/nexus_group_msgs?select=created_at,room_id,payload&room_id=not.in.(__nexus_follows__,__nexus_presence__,__nexus_official_stories__)&created_at=gt.$lastGrpTs&order=created_at.desc&limit=5")
             if (body.isNotBlank()) {
+                sbGrpResponded = true
                 val arr = JSONArray(body)
                 for (i in 0 until arr.length()) {
                     val row = arr.optJSONObject(i) ?: continue
@@ -329,8 +331,8 @@ class MonitorWakeReceiver : BroadcastReceiver() {
                 }
             }
         } catch (_: Exception) {}
-        // 3B. Firestore Group Chat Failover Check
-        try {
+        // 3B. Firestore Group Chat Failover Check (ONLY if Supabase was unavailable!)
+        if (!sbGrpResponded) try {
             val lastGrpTsFb = prefs.getLong(CallMonitorService.KEY_LAST_GRP_TS, System.currentTimeMillis() - 90000L)
             val url = URL("${CallMonitorService.FIRESTORE_BASE}:runQuery")
             val bodyJson = JSONObject().put("structuredQuery", JSONObject()

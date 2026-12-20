@@ -525,7 +525,7 @@ class MainActivity : AppCompatActivity() {
         fun isNativeApp(): Boolean = true
 
         @JavascriptInterface
-        fun getAppVersion(): String = "1.9.9"
+        fun getAppVersion(): String = "1.9.10"
 
         @JavascriptInterface
         fun areNotificationsEnabled(): Boolean {

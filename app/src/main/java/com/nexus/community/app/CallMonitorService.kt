@@ -323,8 +323,8 @@ class CallMonitorService : Service() {
         } catch (_: Exception) {}
     }
 
-    // v1.9.9 API-34 SAFE FGS 6-HOUR TIMEOUT HANDLER (Fixes Kotlin compile error on compileSdk=34!)
-    override fun onTimeout(startId: Int) {
+    // v1.8.6 ANDROID 14/15/16 FGS 6-HOUR TIMEOUT HANDLER (Prevents OS crash/kill after 6h!)
+    override fun onTimeout(startId: Int, fgsType: Int) {
         scheduleFailsafeWakeAlarm(applicationContext, 20000L)
         stopSelf()
     }
