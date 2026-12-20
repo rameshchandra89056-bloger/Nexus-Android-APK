@@ -18,7 +18,10 @@ import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.Base64
+import android.view.View
 import android.view.ViewGroup
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
@@ -68,6 +71,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private lateinit var webView: NexusRichWebView
+    private lateinit var rootContainer: FrameLayout
+    private lateinit var fullscreenContainer: FrameLayout
+    private var customView: View? = null
+    private var customViewCallback: WebChromeClient.CustomViewCallback? = null
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var pendingWebRtcPermission: PermissionRequest? = null
 
@@ -129,7 +136,7 @@ class MainActivity : AppCompatActivity() {
             "ocean" -> "#071428"
             else -> "#F8FAFC"
         }
-        val container = FrameLayout(this).apply {
+        rootContainer = FrameLayout(this).apply {
             setBackgroundColor(Color.parseColor(initBgHex))
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -144,8 +151,17 @@ class MainActivity : AppCompatActivity() {
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
         }
-        container.addView(webView)
-        setContentView(container)
+        fullscreenContainer = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            visibility = View.GONE
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        }
+        rootContainer.addView(webView)
+        rootContainer.addView(fullscreenContainer)
+        setContentView(rootContainer)
         applyNativeSystemBars(savedTheme)
 
         configureWebView()
@@ -479,6 +495,36 @@ class MainActivity : AppCompatActivity() {
                 return true
             }
 
+            override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                if (view == null) return
+                runOnUiThread {
+                    try {
+                        if (customView != null) {
+                            onHideCustomView()
+                        }
+                        customView = view
+                        customViewCallback = callback
+                        fullscreenContainer.removeAllViews()
+                        fullscreenContainer.addView(
+                            view,
+                            FrameLayout.LayoutParams(
+                                FrameLayout.LayoutParams.MATCH_PARENT,
+                                FrameLayout.LayoutParams.MATCH_PARENT
+                            )
+                        )
+                        fullscreenContainer.visibility = View.VISIBLE
+                        webView.visibility = View.GONE
+                        val ctrl = WindowCompat.getInsetsController(window, window.decorView)
+                        ctrl.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                        ctrl.hide(WindowInsetsCompat.Type.systemBars())
+                    } catch (_: Exception) {}
+                }
+            }
+
+            override fun onHideCustomView() {
+                runOnUiThread { exitFullscreenVideo() }
+            }
+
             override fun onShowFileChooser(
                 wv: WebView?,
                 filePathCb: ValueCallback<Array<Uri>>?,
@@ -540,8 +586,27 @@ class MainActivity : AppCompatActivity() {
         }
 
         webView.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
+            if (url.startsWith("blob:", ignoreCase = true)) {
+                val guessed = try {
+                    URLUtil.guessFileName(url, contentDisposition, mimetype)
+                } catch (_: Exception) {
+                    "Nexus_File_${System.currentTimeMillis()}"
+                }
+                val safeBlobUrl = org.json.JSONObject.quote(url)
+                val safeName = org.json.JSONObject.quote(guessed)
+                webView.evaluateJavascript(
+                    "(function(){fetch($safeBlobUrl).then(function(r){return r.blob();}).then(function(b){var fr=new FileReader();fr.onload=function(){if(window.NexusAndroid&&window.NexusAndroid.saveDataUrl){window.NexusAndroid.saveDataUrl(String(fr.result||''),$safeName);}};fr.readAsDataURL(b);}).catch(function(){});})();",
+                    null
+                )
+                return@setDownloadListener
+            }
             if (url.startsWith("data:", ignoreCase = true)) {
-                saveDataUrlToDownloads(url, "Nexus_Official_${System.currentTimeMillis()}.jpg")
+                val guessed = try {
+                    URLUtil.guessFileName("https://nexus.local/file", contentDisposition, mimetype)
+                } catch (_: Exception) {
+                    "Nexus_Official_${System.currentTimeMillis()}"
+                }
+                saveDataUrlToDownloads(url, guessed)
                 return@setDownloadListener
             }
             if (url.startsWith("http://") || url.startsWith("https://")) {
@@ -565,9 +630,35 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun exitFullscreenVideo() {
+        try {
+            val cv = customView
+            customView = null
+            if (cv != null && ::fullscreenContainer.isInitialized) {
+                fullscreenContainer.removeView(cv)
+                fullscreenContainer.visibility = View.GONE
+            }
+            if (::webView.isInitialized) {
+                webView.visibility = View.VISIBLE
+            }
+            val cb = customViewCallback
+            customViewCallback = null
+            cb?.onCustomViewHidden()
+            val ctrl = WindowCompat.getInsetsController(window, window.decorView)
+            ctrl.show(WindowInsetsCompat.Type.systemBars())
+            val savedTheme = getSharedPreferences(CallMonitorService.PREFS_NAME, MODE_PRIVATE)
+                .getString("app_theme_mode", "light") ?: "light"
+            applyNativeSystemBars(savedTheme)
+        } catch (_: Exception) {}
+    }
+
     private fun setupHardwareBackNavigation() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                if (customView != null) {
+                    exitFullscreenVideo()
+                    return
+                }
                 webView.evaluateJavascript(
                     "(function(){ return window.__nxHandleNativeBack ? window.__nxHandleNativeBack() : 'fallback'; })()"
                 ) { raw ->
@@ -603,12 +694,34 @@ class MainActivity : AppCompatActivity() {
                 val commaIdx = dataUrl.indexOf(',')
                 if (commaIdx < 0) return@Thread
                 val meta = dataUrl.substring(5, commaIdx)
-                val mime = meta.substringBefore(";").ifBlank { "image/jpeg" }
-                val bytes = Base64.decode(dataUrl.substring(commaIdx + 1), Base64.DEFAULT)
+                val mime = meta.substringBefore(";").ifBlank { "application/octet-stream" }.lowercase()
+                val rawBody = dataUrl.substring(commaIdx + 1)
+                val bytes = if (meta.contains(";base64", ignoreCase = true)) {
+                    Base64.decode(rawBody, Base64.DEFAULT)
+                } else {
+                    java.net.URLDecoder.decode(rawBody, "UTF-8").toByteArray(Charsets.UTF_8)
+                }
+                val safeBase = fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "Nexus_File_${System.currentTimeMillis()}" }
+                val extFromMime = when {
+                    mime.contains("png") -> ".png"
+                    mime.contains("webp") -> ".webp"
+                    mime.contains("jpeg") || mime.contains("jpg") -> ".jpg"
+                    mime.contains("mp4") -> ".mp4"
+                    mime.contains("webm") -> ".webm"
+                    mime.contains("mpeg") || mime.contains("mp3") -> ".mp3"
+                    mime.contains("pdf") -> ".pdf"
+                    mime.contains("json") -> ".json"
+                    else -> ""
+                }
+                val finalName = if (safeBase.contains('.') && !safeBase.endsWith(".bin", ignoreCase = true)) {
+                    safeBase
+                } else {
+                    safeBase.removeSuffix(".bin") + (extFromMime.ifBlank { ".jpg" })
+                }
 
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     val values = ContentValues().apply {
-                        put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                        put(MediaStore.Downloads.DISPLAY_NAME, finalName)
                         put(MediaStore.Downloads.MIME_TYPE, mime)
                         put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
                     }
@@ -619,10 +732,10 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
                     if (!dir.exists()) dir.mkdirs()
-                    FileOutputStream(File(dir, fileName)).use { it.write(bytes) }
+                    FileOutputStream(File(dir, finalName)).use { it.write(bytes) }
                 }
                 runOnUiThread {
-                    Toast.makeText(this, "Saved to Downloads: $fileName", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "Saved to Downloads: $finalName", Toast.LENGTH_SHORT).show()
                 }
             } catch (_: Exception) {
                 runOnUiThread {
@@ -637,7 +750,7 @@ class MainActivity : AppCompatActivity() {
         fun isNativeApp(): Boolean = true
 
         @JavascriptInterface
-        fun getAppVersion(): String = "1.9.25"
+        fun getAppVersion(): String = "1.9.26"
 
         @JavascriptInterface
         fun areNotificationsEnabled(): Boolean {
