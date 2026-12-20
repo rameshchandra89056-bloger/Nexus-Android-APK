@@ -44,6 +44,7 @@ import androidx.biometric.BiometricPrompt
 import androidx.browser.customtabs.CustomTabColorSchemeParams
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import android.graphics.Color
 import java.io.File
 import java.io.FileOutputStream
@@ -122,7 +123,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
 
         val container = FrameLayout(this).apply {
-            setBackgroundColor(Color.parseColor("#050816"))
+            setBackgroundColor(Color.parseColor("#F8FAFC"))
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -525,7 +526,7 @@ class MainActivity : AppCompatActivity() {
         fun isNativeApp(): Boolean = true
 
         @JavascriptInterface
-        fun getAppVersion(): String = "1.9.22"
+        fun getAppVersion(): String = "1.9.23"
 
         @JavascriptInterface
         fun areNotificationsEnabled(): Boolean {
@@ -663,6 +664,32 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun saveDataUrl(dataUrl: String, fileName: String) {
             saveDataUrlToDownloads(dataUrl, fileName.ifBlank { "Nexus_Official_${System.currentTimeMillis()}.jpg" })
+        }
+
+        @JavascriptInterface
+        fun setSystemBarsTheme(themeMode: String) {
+            runOnUiThread {
+                try {
+                    val clean = themeMode.lowercase().trim()
+                    val isLight = (clean != "dark" && clean != "ocean")
+                    val barHex = when (clean) {
+                        "dark" -> "#0F172A"
+                        "ocean" -> "#0A1B33"
+                        else -> "#FFFFFF"
+                    }
+                    val bgHex = when (clean) {
+                        "dark" -> "#090D16"
+                        "ocean" -> "#071428"
+                        else -> "#F8FAFC"
+                    }
+                    window.statusBarColor = Color.parseColor(barHex)
+                    window.navigationBarColor = Color.parseColor(barHex)
+                    webView.setBackgroundColor(Color.parseColor(bgHex))
+                    val ctrl = WindowCompat.getInsetsController(window, window.decorView)
+                    ctrl.isAppearanceLightStatusBars = isLight
+                    ctrl.isAppearanceLightNavigationBars = isLight
+                } catch (_: Exception) {}
+            }
         }
 
         @JavascriptInterface
