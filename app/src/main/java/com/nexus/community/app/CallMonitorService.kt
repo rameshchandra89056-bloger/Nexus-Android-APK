@@ -410,17 +410,16 @@ class CallMonitorService : Service() {
 
         val cycle = ++pollCycleCounter
         val nowMs = System.currentTimeMillis()
-        // v1.9.0 ULTRA-ECO 2-DOC BEACON MODE (ONLY 2 Firestore reads/cycle instead of 78 -> saves 97.4% of daily quota!)
-        // 1. Instant 300-byte APK Alert Beacon (carries ALL DMs, Groups, Mentions, Stories & Posts from /api/send-push!)
-        if (nowMs >= quotaPausedUntilMs) {
+        // v1.9.19 ZERO-FIRESTORE-READ SUPABASE-PRIMARY BEACON MODE (0 Firestore reads/day while Supabase healthy + auto Firebase failover!)
+        val sbOkNow = !isSbPaused(this)
+        if (sbOkNow) {
+            val sbBeaconOk = pollSupabaseApkAlertBeacon(username)
+            val sbCallOk = pollSupabaseCallsSafely(username)
+            if (!sbBeaconOk && nowMs >= quotaPausedUntilMs) pollFirestoreApkAlertBeacon(username)
+            if (!sbCallOk && nowMs >= quotaPausedUntilMs) pollFirestoreRingInbox(username)
+        } else if (nowMs >= quotaPausedUntilMs) {
             pollFirestoreApkAlertBeacon(username)
-        }
-        // 2. Incoming Calls Ring Inbox (1 single doc read)
-        if (nowMs < quotaPausedUntilMs) {
-            if (!isSbPaused(this)) pollSupabaseCallsSafely(username)
-        } else {
-            val fbOk = pollFirestoreRingInbox(username)
-            if (!fbOk && !isSbPaused(this)) pollSupabaseCallsSafely(username)
+            pollFirestoreRingInbox(username)
         }
         // 3. Rare safety-net fallback ONLY once every 20 cycles (~10-30 min) with tiny limits (NEVER burns 50k quota!)
         if (cycle % 20L == 0L) {
@@ -535,6 +534,76 @@ class CallMonitorService : Service() {
             .build()
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.notify(NOTIF_GRP_ID + (roomId.hashCode() and 0x7F), notif)
+    }
+
+    private fun pollSupabaseApkAlertBeacon(username: String): Boolean {
+        if (System.currentTimeMillis() < sbQuotaPausedUntilMs) return false
+        try {
+            val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+            val lastTs = if (prefs.contains(KEY_LAST_BEACON_TS)) {
+                prefs.getLong(KEY_LAST_BEACON_TS, System.currentTimeMillis() - 90000L)
+            } else {
+                val initTs = System.currentTimeMillis() - 90000L
+                prefs.edit().putLong(KEY_LAST_BEACON_TS, initTs).apply()
+                initTs
+            }
+            val safeDoc = URLEncoder.encode("apk_alert_" + username.lowercase().trim().replace(Regex("[^a-z0-9_.-]"), ""), "UTF-8")
+            val sbUrl = URL("$SB_PROXY_BASE/nexus_watch_party_sb?select=payload,updated_at&room_id=eq.$safeDoc&limit=1")
+            val c = (sbUrl.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                setRequestProperty("apikey", SB_PUB_KEY)
+                setRequestProperty("Authorization", "Bearer $SB_PUB_KEY")
+                connectTimeout = 4000
+                readTimeout = 4000
+            }
+            try {
+                val code = c.responseCode
+                if (code == 402 || code == 403 || code == 429 || code >= 500) {
+                    sbQuotaPausedUntilMs = System.currentTimeMillis() + 10L * 60L * 1000L
+                    return false
+                }
+                if (code !in 200..299) return false
+                val arr = JSONArray(c.inputStream.bufferedReader().use { it.readText() })
+                if (arr.length() == 0) return true
+                val row = arr.getJSONObject(0)
+                val p = row.optJSONObject("payload") ?: return true
+                val ts = maxOf(row.optLong("updated_at", 0L), p.optLong("createdAt", 0L))
+                if (ts <= lastTs) return true
+                val bTitle = p.optString("title", "Nexus Community").ifBlank { "Nexus Community" }
+                val bBody = p.optString("body", "New message on Nexus").ifBlank { "New message on Nexus" }
+                val bUrl = p.optString("url", "/").ifBlank { "/" }
+                val bFrom = p.optString("fromUser", "")
+                val bType = p.optString("type", "dm").ifBlank { "dm" }
+                prefs.edit().putLong(KEY_LAST_BEACON_TS, ts).apply()
+                if (bType == "dm") {
+                    prefs.edit().putLong(KEY_LAST_DM_TS, maxOf(prefs.getLong(KEY_LAST_DM_TS, 0L), ts)).apply()
+                    showDmNotification(bFrom.ifBlank { "nexus" }, bTitle, bBody)
+                } else {
+                    val resolved = if (bUrl.startsWith("https://")) bUrl else (MainActivity.HOME_URL + if (bUrl.startsWith("/")) bUrl else "/$bUrl")
+                    val openIntent = Intent(this, MainActivity::class.java).apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                        putExtra("openUrl", resolved)
+                    }
+                    val nid = NOTIF_DM_ID + ((bTitle + bType).hashCode() and 0xFF)
+                    val pi = PendingIntent.getActivity(this, nid, openIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                    val nb = NotificationCompat.Builder(this, CHANNEL_DM)
+                        .setSmallIcon(R.drawable.ic_stat_nexus)
+                        .setLargeIcon(getNexusLargeIcon(this))
+                        .setColor(android.graphics.Color.parseColor("#10B981"))
+                        .setContentTitle(bTitle)
+                        .setContentText(bBody.take(120))
+                        .setStyle(NotificationCompat.BigTextStyle().bigText(bBody.take(260)))
+                        .setDefaults(NotificationCompat.DEFAULT_ALL)
+                        .setPriority(NotificationCompat.PRIORITY_HIGH)
+                        .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                        .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                        .setAutoCancel(true)
+                        .setContentIntent(pi)
+                    (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(nid, nb.build())
+                }
+                return true
+            } finally { c.disconnect() }
+        } catch (_: Exception) { return false }
     }
 
     private fun pollFirestoreApkAlertBeacon(username: String) {
@@ -662,7 +731,8 @@ class CallMonitorService : Service() {
         } catch (_: Exception) {}
     }
 
-    private fun pollSupabaseCallsSafely(username: String) {
+    private fun pollSupabaseCallsSafely(username: String): Boolean {
+        if (System.currentTimeMillis() < sbQuotaPausedUntilMs) return false
         try {
             val safeU = URLEncoder.encode(username.lowercase().trim(), "UTF-8")
             val sbUrl = URL("$SB_PROXY_BASE/nexus_calls_sb?receiver=eq.$safeU&status=eq.ringing&order=updated_at.desc&limit=1")
@@ -674,10 +744,15 @@ class CallMonitorService : Service() {
                 readTimeout = 5000
             }
             try {
-                if (c.responseCode !in 200..299) return
+                val code = c.responseCode
+                if (code == 402 || code == 403 || code == 429 || code >= 500) {
+                    sbQuotaPausedUntilMs = System.currentTimeMillis() + 10L * 60L * 1000L
+                    return false
+                }
+                if (code !in 200..299) return false
                 val body = c.inputStream.bufferedReader().use { it.readText() }
                 val arr = JSONArray(body)
-                if (arr.length() == 0) return
+                if (arr.length() == 0) return true
                 val row = arr.getJSONObject(0)
                 val callDocId = row.optString("id", "")
                 val updatedAt = row.optLong("updated_at", 0L)
@@ -690,8 +765,9 @@ class CallMonitorService : Service() {
                     val mode = payload?.optString("mode", "audio") ?: "audio"
                     launchFullScreenCallAlert(callDocId, caller, callerName, mode)
                 }
+                return true
             } finally { c.disconnect() }
-        } catch (_: Exception) {}
+        } catch (_: Exception) { return false }
     }
 
     private fun pollSupabaseDmNotificationSafely(username: String): Boolean {
