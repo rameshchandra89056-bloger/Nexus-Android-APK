@@ -740,7 +740,12 @@ class CallMonitorService : Service() {
                 readTimeout = 5000
             }
             try {
-                if (c.responseCode !in 200..299) return
+                val rCode = c.responseCode
+                if (rCode == 402 || rCode == 403 || rCode == 429 || rCode == 503 || rCode == 544) {
+                    markSbPaused(this)
+                    return
+                }
+                if (rCode !in 200..299) return
                 val body = c.inputStream.bufferedReader().use { it.readText() }
                 val arr = JSONArray(body)
                 if (arr.length() == 0) return
