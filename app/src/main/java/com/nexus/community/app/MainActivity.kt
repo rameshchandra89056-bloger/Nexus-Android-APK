@@ -194,6 +194,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun extractTargetUrl(intent: Intent?): String? {
         if (intent == null) return null
+        if (intent.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+            val sharedTxt = (intent.getStringExtra(Intent.EXTRA_TEXT) ?: "").trim().take(900)
+            val sharedSub = (intent.getStringExtra(Intent.EXTRA_SUBJECT) ?: "").trim().take(160)
+            if (sharedTxt.isNotBlank() || sharedSub.isNotBlank()) {
+                return "$HOME_URL/share?title=${Uri.encode(sharedSub)}&text=${Uri.encode(sharedTxt)}"
+            }
+        }
         val extraUrl = intent.getStringExtra("openUrl")
         if (!extraUrl.isNullOrBlank() && extraUrl.startsWith("https://")) return extraUrl
         val dataUri = intent.dataString
@@ -296,6 +303,16 @@ class MainActivity : AppCompatActivity() {
         webView.removeCallbacks(bgTimerPauseRunnable)
         webView.resumeTimers()
         webView.onResume()
+        // v1.9.44 FIX: Auto-restore LOAD_DEFAULT cacheMode once internet returns (fixes permanent offline-cache lock!)
+        try {
+            val cmRes = getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+            val capsRes = cmRes.getNetworkCapabilities(cmRes.activeNetwork)
+            if (capsRes?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true) {
+                if (webView.settings.cacheMode != WebSettings.LOAD_DEFAULT) {
+                    webView.settings.cacheMode = WebSettings.LOAD_DEFAULT
+                }
+            }
+        } catch (_: Exception) {}
         CallMonitorService.onAppForegrounded(applicationContext)
         // v1.8.5: Auto-arm CallMonitorService cleanly while app IS in foreground (Android 14/15/16 FGS safe!)
         try {
@@ -769,7 +786,7 @@ class MainActivity : AppCompatActivity() {
         fun isNativeApp(): Boolean = true
 
         @JavascriptInterface
-        fun getAppVersion(): String = "1.9.43"
+        fun getAppVersion(): String = "1.9.44"
 
         @JavascriptInterface
         fun areNotificationsEnabled(): Boolean {
