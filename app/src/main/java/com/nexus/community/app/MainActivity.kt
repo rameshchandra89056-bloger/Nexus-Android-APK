@@ -341,6 +341,11 @@ class MainActivity : AppCompatActivity() {
         s.databaseEnabled = true
         s.allowFileAccess = true
         s.allowContentAccess = true
+        @Suppress("DEPRECATION")
+        run {
+            s.allowFileAccessFromFileURLs = false
+            s.allowUniversalAccessFromFileURLs = false
+        }
         s.mediaPlaybackRequiresUserGesture = false
         s.javaScriptCanOpenWindowsAutomatically = true
         s.setSupportMultipleWindows(true)
@@ -764,7 +769,7 @@ class MainActivity : AppCompatActivity() {
         fun isNativeApp(): Boolean = true
 
         @JavascriptInterface
-        fun getAppVersion(): String = "1.9.42"
+        fun getAppVersion(): String = "1.9.43"
 
         @JavascriptInterface
         fun areNotificationsEnabled(): Boolean {
@@ -1002,6 +1007,23 @@ class MainActivity : AppCompatActivity() {
             prompt.authenticate(info)
         } catch (_: Exception) {
             if (::webView.isInitialized) webView.visibility = View.VISIBLE
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            try {
+                if (::webView.isInitialized) {
+                    webView.post {
+                        try { webView.evaluateJavascript("window.__nxOnLowMemory && window.__nxOnLowMemory();", null) } catch (_: Exception) {}
+                        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
+                            try { webView.freeMemory() } catch (_: Exception) {}
+                        }
+                    }
+                }
+            } catch (_: Exception) {}
         }
     }
 
