@@ -384,10 +384,10 @@ class CallMonitorService : Service() {
         val awake = pm?.isInteractive ?: true
         val powerSave = (pm?.isPowerSaveMode ?: false) || eco
         return when {
-            powerSave && !awake -> 90000L
-            !awake -> 25000L
-            powerSave -> 45000L
-            else -> 12000L
+            powerSave && !awake -> 120000L
+            !awake -> 30000L
+            powerSave -> 60000L
+            else -> 15000L
         }
     }
 
@@ -410,7 +410,7 @@ class CallMonitorService : Service() {
 
         val cycle = ++pollCycleCounter
         val nowMs = System.currentTimeMillis()
-        // v1.9.28 ZERO-FIRESTORE-READ SUPABASE-PRIMARY BEACON MODE (0 Firestore reads/day while Supabase healthy + auto Firebase failover!)
+        // v1.9.29 ZERO-FIRESTORE-READ SUPABASE-PRIMARY BEACON MODE (0 Firestore reads/day while Supabase healthy + auto Firebase failover!)
         val sbOkNow = !isSbPaused(this)
         if (sbOkNow) {
             val sbBeaconOk = pollSupabaseApkAlertBeacon(username)
@@ -752,23 +752,42 @@ class CallMonitorService : Service() {
     private fun pollSupabaseCallsSafely(username: String): Boolean {
         if (System.currentTimeMillis() < sbQuotaPausedUntilMs) return false
         try {
-            val safeU = URLEncoder.encode(username.lowercase().trim(), "UTF-8")
-            val sbUrl = URL("$SB_PROXY_BASE/nexus_calls_sb?receiver=eq.$safeU&status=eq.ringing&order=updated_at.desc&limit=1")
-            val c = (sbUrl.openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                setRequestProperty("apikey", SB_PUB_KEY)
-                setRequestProperty("Authorization", "Bearer $SB_PUB_KEY")
-                connectTimeout = 5000
-                readTimeout = 5000
+            val cleanU = username.lowercase().trim()
+            val flatU = cleanU.replace(Regex("[_.-]+"), "")
+            val safeU = URLEncoder.encode(cleanU, "UTF-8")
+            val recvFilter = if (flatU.isNotEmpty() && flatU != cleanU) {
+                "receiver=in.($safeU,${URLEncoder.encode(flatU, "UTF-8")})"
+            } else {
+                "receiver=eq.$safeU"
             }
-            try {
-                val code = c.responseCode
-                if (code == 402 || code == 403 || code == 429 || code >= 500) {
-                    sbQuotaPausedUntilMs = System.currentTimeMillis() + 10L * 60L * 1000L
-                    return false
-                }
-                if (code !in 200..299) return false
-                val body = c.inputStream.bufferedReader().use { it.readText() }
+            val qPath = "/nexus_calls_sb?$recvFilter&status=eq.ringing&order=updated_at.desc&limit=1"
+            var code = -1
+            var body = ""
+            for (baseUrl in arrayOf(SB_PROXY_BASE, SB_DIRECT_BASE)) {
+                try {
+                    val c = (URL("$baseUrl$qPath").openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        setRequestProperty("apikey", SB_PUB_KEY)
+                        setRequestProperty("Authorization", "Bearer $SB_PUB_KEY")
+                        connectTimeout = 3800
+                        readTimeout = 3800
+                    }
+                    try {
+                        code = c.responseCode
+                        if (code in 200..299) {
+                            body = c.inputStream.bufferedReader().use { it.readText() }
+                            break
+                        }
+                    } finally { c.disconnect() }
+                } catch (_: Exception) {}
+            }
+            if (code == 402 || code == 403 || code == 429 || code == 503 || code == 544) {
+                sbQuotaPausedUntilMs = System.currentTimeMillis() + 10L * 60L * 1000L
+                markSbPaused(this)
+                return false
+            }
+            if (code !in 200..299 || body.isBlank()) return false
+            run {
                 val arr = JSONArray(body)
                 if (arr.length() == 0) return true
                 val row = arr.getJSONObject(0)
@@ -784,7 +803,7 @@ class CallMonitorService : Service() {
                     launchFullScreenCallAlert(callDocId, caller, callerName, mode)
                 }
                 return true
-            } finally { c.disconnect() }
+            }
         } catch (_: Exception) { return false }
     }
 
