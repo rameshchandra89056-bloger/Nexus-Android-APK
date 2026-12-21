@@ -323,7 +323,7 @@ class IncomingCallActivity : AppCompatActivity() {
         stopRingAndVibration()
         if (callDocId.isNotBlank()) {
             Thread {
-                // v1.9.36 SUPABASE-PRIMARY DECLINE (Proxy + Direct fallback + Android-safe POST upsert fallback for strict JVMs!)
+                // v1.9.37 SUPABASE-PRIMARY DECLINE (Proxy + Direct fallback + Android-safe POST upsert fallback for strict JVMs!)
                 var sbDeclined = false
                 val encId = java.net.URLEncoder.encode(callDocId, "UTF-8")
                 val sbBodyStr = JSONObject().put("status", "declined").put("updated_at", System.currentTimeMillis()).toString()
