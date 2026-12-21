@@ -115,7 +115,7 @@ class MonitorWakeReceiver : BroadcastReceiver() {
         val cleanU = username.lowercase().trim()
         val safeU = URLEncoder.encode(cleanU, "UTF-8")
 
-        // 0. v1.9.29 ZERO-FIRESTORE-READ SUPABASE-PRIMARY APK ALERT BEACON (0 Firestore reads/day when SB healthy + auto FB failover!)
+        // 0. v1.9.30 ZERO-FIRESTORE-READ SUPABASE-PRIMARY APK ALERT BEACON (0 Firestore reads/day when SB healthy + auto FB failover!)
         val lastBTs = if (prefs.contains(CallMonitorService.KEY_LAST_BEACON_TS)) {
             prefs.getLong(CallMonitorService.KEY_LAST_BEACON_TS, System.currentTimeMillis() - 90000L)
         } else {
@@ -180,10 +180,15 @@ class MonitorWakeReceiver : BroadcastReceiver() {
             } catch (_: Exception) {}
         }
 
-        // 1. Incoming Call Check (v1.9.29 SUPABASE-PRIMARY FIRST -> Firestore ONLY on Supabase failure!)
+        // 1. Incoming Call Check (v1.9.30 SUPABASE-PRIMARY + DUAL-HANDLE MATCH -> Firestore ONLY on Supabase failure!)
         var sbCallChecked = false
         try {
-            val cBody = sbGetWithProxy(ctx, "/nexus_calls_sb?receiver=eq.$safeU&status=eq.ringing&order=updated_at.desc&limit=1")
+            val recvFilter = if (flatHandle.isNotEmpty() && flatHandle != cleanHandle) {
+                "receiver=in.(${URLEncoder.encode(cleanHandle, "UTF-8")},${URLEncoder.encode(flatHandle, "UTF-8")})"
+            } else {
+                "receiver=eq.$safeU"
+            }
+            val cBody = sbGetWithProxy(ctx, "/nexus_calls_sb?$recvFilter&status=eq.ringing&order=updated_at.desc&limit=1")
             if (cBody.isNotBlank()) {
                 sbCallChecked = true
                 val cArr = JSONArray(cBody)
@@ -234,7 +239,7 @@ class MonitorWakeReceiver : BroadcastReceiver() {
             } catch (_: Exception) {}
         }
 
-        // v1.9.29 QUOTA SHIELD: Supabase Beacon (step 0) + Call Ring (step 1) cover 100% of alerts with 0 Firestore reads!
+        // v1.9.30 QUOTA SHIELD: Supabase Beacon (step 0) + Call Ring (step 1) cover 100% of alerts with 0 Firestore reads!
         val wakeCycle = prefs.getLong("nx_wake_cycle_cnt", 0L) + 1L
         prefs.edit().putLong("nx_wake_cycle_cnt", wakeCycle).apply()
         if (wakeCycle % 15L != 0L) return

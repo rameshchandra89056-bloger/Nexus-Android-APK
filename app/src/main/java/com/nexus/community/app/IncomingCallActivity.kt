@@ -321,26 +321,32 @@ class IncomingCallActivity : AppCompatActivity() {
         stopRingAndVibration()
         if (callDocId.isNotBlank()) {
             Thread {
-                // v1.9.29 SUPABASE-PRIMARY DECLINE (works even without JWT!) + Firebase failover backup
+                // v1.9.30 SUPABASE-PRIMARY DECLINE (Proxy + Direct fallback + Android-safe POST upsert fallback for strict JVMs!)
                 var sbDeclined = false
-                try {
-                    val encId = java.net.URLEncoder.encode(callDocId, "UTF-8")
-                    val sbUrl = URL("${CallMonitorService.SB_PROXY_BASE}/nexus_calls_sb?id=eq.$encId")
-                    val c2 = (sbUrl.openConnection() as HttpURLConnection).apply {
-                        requestMethod = "PATCH"
-                        connectTimeout = 5000
-                        readTimeout = 5000
-                        doOutput = true
-                        setRequestProperty("apikey", CallMonitorService.SB_PUB_KEY)
-                        setRequestProperty("Authorization", "Bearer ${CallMonitorService.SB_PUB_KEY}")
-                        setRequestProperty("Content-Type", "application/json")
-                    }
+                val encId = java.net.URLEncoder.encode(callDocId, "UTF-8")
+                val sbBodyStr = JSONObject().put("status", "declined").put("updated_at", System.currentTimeMillis()).toString()
+                for (baseUrl in arrayOf(CallMonitorService.SB_PROXY_BASE, CallMonitorService.SB_DIRECT_BASE)) {
+                    if (sbDeclined) break
                     try {
-                        val sbBody = JSONObject().put("status", "declined").put("updated_at", System.currentTimeMillis())
-                        OutputStreamWriter(c2.outputStream).use { it.write(sbBody.toString()) }
-                        sbDeclined = c2.responseCode in 200..299
-                    } finally { c2.disconnect() }
-                } catch (_: Exception) {}
+                        val c2 = (URL("$baseUrl/nexus_calls_sb?id=eq.$encId").openConnection() as HttpURLConnection).apply {
+                            try { requestMethod = "PATCH" } catch (_: Exception) {
+                                requestMethod = "POST"
+                                setRequestProperty("X-HTTP-Method-Override", "PATCH")
+                            }
+                            connectTimeout = 4000
+                            readTimeout = 4000
+                            doOutput = true
+                            setRequestProperty("apikey", CallMonitorService.SB_PUB_KEY)
+                            setRequestProperty("Authorization", "Bearer ${CallMonitorService.SB_PUB_KEY}")
+                            setRequestProperty("Content-Type", "application/json")
+                            setRequestProperty("Prefer", "return=minimal")
+                        }
+                        try {
+                            OutputStreamWriter(c2.outputStream).use { it.write(sbBodyStr) }
+                            sbDeclined = c2.responseCode in 200..299
+                        } finally { c2.disconnect() }
+                    } catch (_: Exception) {}
+                }
                 if (!sbDeclined) {
                     try {
                         val patchUrl = URL("${CallMonitorService.FIRESTORE_BASE}/nexus_calls/$callDocId?updateMask.fieldPaths=status&updateMask.fieldPaths=updatedAt")
