@@ -820,7 +820,7 @@ class MainActivity : AppCompatActivity() {
         fun isNativeApp(): Boolean = true
 
         @JavascriptInterface
-        fun getAppVersion(): String = "1.9.49"
+        fun getAppVersion(): String = "1.9.50"
 
         @JavascriptInterface
         fun areNotificationsEnabled(): Boolean {
