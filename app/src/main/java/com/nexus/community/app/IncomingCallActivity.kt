@@ -251,27 +251,29 @@ class IncomingCallActivity : AppCompatActivity() {
                 var dismissed = false
                 var sbChecked = false
                 if (!CallMonitorService.isSbPaused(this@IncomingCallActivity)) {
-                    try {
-                        val encId = java.net.URLEncoder.encode(callDocId, "UTF-8")
-                        val sbUrl = URL("${CallMonitorService.SB_PROXY_BASE}/nexus_calls_sb?id=eq.$encId&select=status&limit=1")
-                        val c2 = (sbUrl.openConnection() as HttpURLConnection).apply {
-                            requestMethod = "GET"
-                            setRequestProperty("apikey", CallMonitorService.SB_PUB_KEY)
-                            setRequestProperty("Authorization", "Bearer ${CallMonitorService.SB_PUB_KEY}")
-                            connectTimeout = 4000
-                            readTimeout = 4000
-                        }
+                    val encId = java.net.URLEncoder.encode(callDocId, "UTF-8")
+                    for (baseUrl in arrayOf(CallMonitorService.SB_PROXY_BASE, CallMonitorService.SB_DIRECT_BASE)) {
+                        if (sbChecked) break
                         try {
-                            if (c2.responseCode in 200..299) {
-                                sbChecked = true
-                                val arr = org.json.JSONArray(c2.inputStream.bufferedReader().use { it.readText() })
-                                if (arr.length() > 0) {
-                                    val st2 = arr.getJSONObject(0).optString("status", "")
-                                    if (st2 == "ended" || st2 == "declined" || st2 == "connected") dismissed = true
-                                }
+                            val c2 = (URL("$baseUrl/nexus_calls_sb?id=eq.$encId&select=status&limit=1").openConnection() as HttpURLConnection).apply {
+                                requestMethod = "GET"
+                                setRequestProperty("apikey", CallMonitorService.SB_PUB_KEY)
+                                setRequestProperty("Authorization", "Bearer ${CallMonitorService.SB_PUB_KEY}")
+                                connectTimeout = 3500
+                                readTimeout = 3500
                             }
-                        } finally { c2.disconnect() }
-                    } catch (_: Exception) {}
+                            try {
+                                if (c2.responseCode in 200..299) {
+                                    sbChecked = true
+                                    val arr = org.json.JSONArray(c2.inputStream.bufferedReader().use { it.readText() })
+                                    if (arr.length() > 0) {
+                                        val st2 = arr.getJSONObject(0).optString("status", "")
+                                        if (st2 == "ended" || st2 == "declined" || st2 == "connected") dismissed = true
+                                    }
+                                }
+                            } finally { c2.disconnect() }
+                        } catch (_: Exception) {}
+                    }
                 }
                 if (!dismissed && !sbChecked) {
                     try {
@@ -321,7 +323,7 @@ class IncomingCallActivity : AppCompatActivity() {
         stopRingAndVibration()
         if (callDocId.isNotBlank()) {
             Thread {
-                // v1.9.30 SUPABASE-PRIMARY DECLINE (Proxy + Direct fallback + Android-safe POST upsert fallback for strict JVMs!)
+                // v1.9.31 SUPABASE-PRIMARY DECLINE (Proxy + Direct fallback + Android-safe POST upsert fallback for strict JVMs!)
                 var sbDeclined = false
                 val encId = java.net.URLEncoder.encode(callDocId, "UTF-8")
                 val sbBodyStr = JSONObject().put("status", "declined").put("updated_at", System.currentTimeMillis()).toString()

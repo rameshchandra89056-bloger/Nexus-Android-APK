@@ -410,7 +410,7 @@ class CallMonitorService : Service() {
 
         val cycle = ++pollCycleCounter
         val nowMs = System.currentTimeMillis()
-        // v1.9.30 ZERO-FIRESTORE-READ SUPABASE-PRIMARY BEACON MODE (0 Firestore reads/day while Supabase healthy + auto Firebase failover!)
+        // v1.9.31 ZERO-FIRESTORE-READ SUPABASE-PRIMARY BEACON MODE (0 Firestore reads/day while Supabase healthy + auto Firebase failover!)
         val sbOkNow = !isSbPaused(this)
         if (sbOkNow) {
             val sbBeaconOk = pollSupabaseApkAlertBeacon(username)
@@ -731,21 +731,27 @@ class CallMonitorService : Service() {
         try {
             val patchUrl = URL("$FIRESTORE_BASE/nexus_calls/$callDocId?updateMask.fieldPaths=receiverRinging&updateMask.fieldPaths=ringingAckAt")
             val conn = (patchUrl.openConnection() as HttpURLConnection).apply {
-                requestMethod = "PATCH"
+                try { requestMethod = "PATCH" } catch (_: Exception) {
+                    requestMethod = "POST"
+                    setRequestProperty("X-HTTP-Method-Override", "PATCH")
+                }
                 connectTimeout = 4000
                 readTimeout = 4000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json")
             }
-            val body = JSONObject().put(
-                "fields",
-                JSONObject()
-                    .put("receiverRinging", JSONObject().put("booleanValue", true))
-                    .put("ringingAckAt", JSONObject().put("integerValue", System.currentTimeMillis().toString()))
-            )
-            OutputStreamWriter(conn.outputStream).use { it.write(body.toString()) }
-            conn.responseCode
-            conn.disconnect()
+            try {
+                val body = JSONObject().put(
+                    "fields",
+                    JSONObject()
+                        .put("receiverRinging", JSONObject().put("booleanValue", true))
+                        .put("ringingAckAt", JSONObject().put("integerValue", System.currentTimeMillis().toString()))
+                )
+                OutputStreamWriter(conn.outputStream).use { it.write(body.toString()) }
+                conn.responseCode
+            } finally {
+                conn.disconnect()
+            }
         } catch (_: Exception) {}
     }
 

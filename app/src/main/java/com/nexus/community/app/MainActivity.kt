@@ -468,6 +468,13 @@ class MainActivity : AppCompatActivity() {
             ): Boolean {
                 val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
                 val tempWv = WebView(this@MainActivity)
+                var tempDestroyed = false
+                val destroyTemp = {
+                    if (!tempDestroyed) {
+                        tempDestroyed = true
+                        try { tempWv.stopLoading(); tempWv.destroy() } catch (_: Exception) {}
+                    }
+                }
                 tempWv.webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(v: WebView?, req: WebResourceRequest?): Boolean {
                         val u = req?.url ?: return true
@@ -486,10 +493,11 @@ class MainActivity : AppCompatActivity() {
                                 }
                             }
                         } catch (_: Exception) {}
-                        try { v?.destroy() } catch (_: Exception) {}
+                        destroyTemp()
                         return true
                     }
                 }
+                webView.postDelayed({ destroyTemp() }, 12000L)
                 transport.webView = tempWv
                 resultMsg.sendToTarget()
                 return true
@@ -750,7 +758,7 @@ class MainActivity : AppCompatActivity() {
         fun isNativeApp(): Boolean = true
 
         @JavascriptInterface
-        fun getAppVersion(): String = "1.9.30"
+        fun getAppVersion(): String = "1.9.31"
 
         @JavascriptInterface
         fun areNotificationsEnabled(): Boolean {
