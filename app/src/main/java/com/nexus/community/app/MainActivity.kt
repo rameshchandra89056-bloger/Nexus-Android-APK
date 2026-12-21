@@ -352,6 +352,7 @@ class MainActivity : AppCompatActivity() {
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun configureWebView() {
+        try { WebView.setWebContentsDebuggingEnabled(false) } catch (_: Exception) {}
         val s = webView.settings
         s.javaScriptEnabled = true
         s.domStorageEnabled = true
@@ -786,7 +787,7 @@ class MainActivity : AppCompatActivity() {
         fun isNativeApp(): Boolean = true
 
         @JavascriptInterface
-        fun getAppVersion(): String = "1.9.44"
+        fun getAppVersion(): String = "1.9.45"
 
         @JavascriptInterface
         fun areNotificationsEnabled(): Boolean {
@@ -816,6 +817,13 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun setMediaActive(active: Boolean) {
             isMediaActive = active
+            // v1.9.45 YOUTUBE/WHATSAPP KEEP-SCREEN-ON: Never dim or lock screen during Watch Party or Video Calls!
+            runOnUiThread {
+                try {
+                    if (active) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } catch (_: Exception) {}
+            }
         }
 
         @JavascriptInterface

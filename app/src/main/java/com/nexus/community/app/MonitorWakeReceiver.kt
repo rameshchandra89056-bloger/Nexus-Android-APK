@@ -115,7 +115,7 @@ class MonitorWakeReceiver : BroadcastReceiver() {
         val cleanU = username.lowercase().trim()
         val safeU = URLEncoder.encode(cleanU, "UTF-8")
 
-        // 0. v1.9.44 ZERO-FIRESTORE-READ SUPABASE-PRIMARY APK ALERT BEACON (0 Firestore reads/day when SB healthy + auto FB failover!)
+        // 0. v1.9.45 ZERO-FIRESTORE-READ SUPABASE-PRIMARY APK ALERT BEACON (0 Firestore reads/day when SB healthy + auto FB failover!)
         val lastBTs = if (prefs.contains(CallMonitorService.KEY_LAST_BEACON_TS)) {
             prefs.getLong(CallMonitorService.KEY_LAST_BEACON_TS, System.currentTimeMillis() - 90000L)
         } else {
@@ -181,7 +181,7 @@ class MonitorWakeReceiver : BroadcastReceiver() {
             } catch (_: Exception) {}
         }
 
-        // 1. Incoming Call Check (v1.9.44 SUPABASE-PRIMARY + DUAL-HANDLE MATCH -> Firestore ONLY on Supabase failure!)
+        // 1. Incoming Call Check (v1.9.45 SUPABASE-PRIMARY + DUAL-HANDLE MATCH -> Firestore ONLY on Supabase failure!)
         var sbCallChecked = false
         try {
             val recvFilter = if (flatHandle.isNotEmpty() && flatHandle != cleanHandle) {
@@ -240,7 +240,7 @@ class MonitorWakeReceiver : BroadcastReceiver() {
             } catch (_: Exception) {}
         }
 
-        // v1.9.44 QUOTA SHIELD: Supabase Beacon (step 0) + Call Ring (step 1) cover 100% of alerts with 0 Firestore reads!
+        // v1.9.45 QUOTA SHIELD: Supabase Beacon (step 0) + Call Ring (step 1) cover 100% of alerts with 0 Firestore reads!
         val wakeCycle = prefs.getLong("nx_wake_cycle_cnt", 0L) + 1L
         prefs.edit().putLong("nx_wake_cycle_cnt", wakeCycle).apply()
         if (wakeCycle % 15L != 0L) return
@@ -417,7 +417,7 @@ class MonitorWakeReceiver : BroadcastReceiver() {
             } finally { c.disconnect() }
         } catch (_: Exception) {}
 
-        // 4. Activity Notifications Failover (v1.9.44 QUOTA SHIELD: 0 Firestore reads while Supabase Beacon is healthy! Only runs if SB down + 5m throttle!)
+        // 4. Activity Notifications Failover (v1.9.45 QUOTA SHIELD: 0 Firestore reads while Supabase Beacon is healthy! Only runs if SB down + 5m throttle!)
         val lastNtfPollAt = prefs.getLong("last_fb_ntf_poll_v393", 0L)
         if (!sbBeaconChecked && (System.currentTimeMillis() - lastNtfPollAt) >= 300000L) try {
             prefs.edit().putLong("last_fb_ntf_poll_v393", System.currentTimeMillis()).apply()
