@@ -146,6 +146,12 @@ class MainActivity : AppCompatActivity() {
 
         webView = NexusRichWebView(this).apply {
             setBackgroundColor(Color.parseColor(initBgHex))
+            overScrollMode = View.OVER_SCROLL_NEVER
+            isVerticalScrollBarEnabled = false
+            isHorizontalScrollBarEnabled = false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                try { setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false) } catch (_: Exception) {}
+            }
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
@@ -758,7 +764,7 @@ class MainActivity : AppCompatActivity() {
         fun isNativeApp(): Boolean = true
 
         @JavascriptInterface
-        fun getAppVersion(): String = "1.9.33"
+        fun getAppVersion(): String = "1.9.34"
 
         @JavascriptInterface
         fun areNotificationsEnabled(): Boolean {
