@@ -14,6 +14,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.provider.MediaStore
 import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
@@ -572,15 +573,47 @@ class MainActivity : AppCompatActivity() {
 
                 val rawAccept = params?.acceptTypes?.filter { it.isNotBlank() } ?: emptyList()
                 val validMimes = rawAccept.filter { it.contains("/") && !it.startsWith(".") }
-                val mime = if (validMimes.size == 1 && rawAccept.size == 1) validMimes[0] else "*/*"
+                val isMulti = params?.mode == FileChooserParams.MODE_OPEN_MULTIPLE
+                val wantsDoc = rawAccept.any { it.contains("pdf", true) || it.contains("zip", true) || it.contains("doc", true) || it.contains("text", true) || it.contains("audio", true) || it.startsWith(".") }
+                val wantsImage = validMimes.any { it.startsWith("image/", true) }
+                val wantsVideo = validMimes.any { it.startsWith("video/", true) }
+                val isPureVisualMedia = !wantsDoc && (wantsImage || wantsVideo)
 
+                // v1.9.46 WHATSAPP-STYLE NATIVE RECENTS GALLERY GRID (Android Photo Picker — Zero ugly File Manager!)
+                if (isPureVisualMedia) {
+                    try {
+                        val photoPickerIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            Intent(MediaStore.ACTION_PICK_IMAGES).apply {
+                                if (wantsImage && !wantsVideo) type = "image/*"
+                                else if (wantsVideo && !wantsImage) type = "video/*"
+                                if (isMulti) {
+                                    putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, 10)
+                                }
+                            }
+                        } else {
+                            Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI).apply {
+                                type = if (wantsImage && !wantsVideo) "image/*" else if (wantsVideo && !wantsImage) "video/*" else "image/*"
+                                if (wantsImage && wantsVideo) {
+                                    putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*"))
+                                }
+                                if (isMulti) putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                            }
+                        }
+                        fileChooserLauncher.launch(photoPickerIntent)
+                        return true
+                    } catch (_: Exception) {
+                        // Clean fallback below if OEM lacks Photo Picker
+                    }
+                }
+
+                val mime = if (validMimes.size == 1 && rawAccept.size == 1) validMimes[0] else "*/*"
                 val pickIntent = Intent(Intent.ACTION_GET_CONTENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
                     type = mime
                     if (validMimes.size > 1 && validMimes.size == rawAccept.size) {
                         putExtra(Intent.EXTRA_MIME_TYPES, validMimes.toTypedArray())
                     }
-                    if (params?.mode == FileChooserParams.MODE_OPEN_MULTIPLE) {
+                    if (isMulti) {
                         putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
                     }
                 }
@@ -787,7 +820,7 @@ class MainActivity : AppCompatActivity() {
         fun isNativeApp(): Boolean = true
 
         @JavascriptInterface
-        fun getAppVersion(): String = "1.9.45"
+        fun getAppVersion(): String = "1.9.46"
 
         @JavascriptInterface
         fun areNotificationsEnabled(): Boolean {
