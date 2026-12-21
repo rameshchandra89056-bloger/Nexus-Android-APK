@@ -281,10 +281,19 @@ class MainActivity : AppCompatActivity() {
             val cur = webView.url ?: ""
             if (cur.startsWith(HOME_URL) && url.startsWith(HOME_URL)) {
                 val safeJsUrl = org.json.JSONObject.quote(url)
-                webView.evaluateJavascript(
-                    "(function(){if(window.__nxHandleNativeDeepLink&&window.__nxHandleNativeDeepLink($safeJsUrl))return;window.location.href=$safeJsUrl;})();",
-                    null
-                )
+                // v1.9.57 INSTANT APK OAUTH HANDOFF: Pass access_token/refresh_token/token_hash directly to running WebView with ZERO reload!
+                val isAuthReturn = url.contains("access_token=") || url.contains("nx_handoff_at=") || url.contains("token_hash=")
+                if (isAuthReturn) {
+                    webView.evaluateJavascript(
+                        "(function(){try{if(window.__nxHandleNativeDeepLink&&window.__nxHandleNativeDeepLink($safeJsUrl))return;}catch(e){}window.location.href=$safeJsUrl;})();",
+                        null
+                    )
+                } else {
+                    webView.evaluateJavascript(
+                        "(function(){if(window.__nxHandleNativeDeepLink&&window.__nxHandleNativeDeepLink($safeJsUrl))return;window.location.href=$safeJsUrl;})();",
+                        null
+                    )
+                }
             } else {
                 webView.loadUrl(url)
             }
@@ -405,7 +414,9 @@ class MainActivity : AppCompatActivity() {
                         val customTabs = CustomTabsIntent.Builder()
                             .setDefaultColorSchemeParams(colorParams)
                             .setShowTitle(true)
+                            .setShareState(CustomTabsIntent.SHARE_STATE_OFF)
                             .build()
+                        customTabs.intent.addFlags(Intent.FLAG_ACTIVITY_NO_HISTORY)
                         customTabs.launchUrl(this@MainActivity, uri)
                         return true
                     } catch (_: Exception) {}
@@ -515,7 +526,9 @@ class MainActivity : AppCompatActivity() {
                                 isApkDownloadUrl(uStr) -> triggerExternalApkDownload(uStr)
                                 u.scheme == "https" && (h == "accounts.google.com" || uStr.contains("/auth/v1/authorize")) -> {
                                     val cp = CustomTabColorSchemeParams.Builder().setToolbarColor(Color.parseColor("#10B981")).build()
-                                    CustomTabsIntent.Builder().setDefaultColorSchemeParams(cp).setShowTitle(true).build().launchUrl(this@MainActivity, u)
+                                    val cti = CustomTabsIntent.Builder().setDefaultColorSchemeParams(cp).setShowTitle(true).setShareState(CustomTabsIntent.SHARE_STATE_OFF).build()
+                                    cti.intent.addFlags(Intent.FLAG_ACTIVITY_NO_HISTORY)
+                                    cti.launchUrl(this@MainActivity, u)
                                 }
                                 uStr.startsWith(HOME_URL) -> webView.loadUrl(uStr)
                                 u.scheme == "https" || u.scheme == "http" || u.scheme == "tel" || u.scheme == "mailto" || u.scheme == "whatsapp" -> {
@@ -820,7 +833,7 @@ class MainActivity : AppCompatActivity() {
         fun isNativeApp(): Boolean = true
 
         @JavascriptInterface
-        fun getAppVersion(): String = "1.9.56"
+        fun getAppVersion(): String = "1.9.57"
 
         @JavascriptInterface
         fun areNotificationsEnabled(): Boolean {
