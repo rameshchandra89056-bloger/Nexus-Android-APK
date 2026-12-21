@@ -282,7 +282,7 @@ class MainActivity : AppCompatActivity() {
             if (cur.startsWith(HOME_URL) && url.startsWith(HOME_URL)) {
                 val safeJsUrl = org.json.JSONObject.quote(url)
                 // v1.9.57 INSTANT APK OAUTH HANDOFF: Pass access_token/refresh_token/token_hash directly to running WebView with ZERO reload!
-                val isAuthReturn = url.contains("access_token=") || url.contains("nx_handoff_at=") || url.contains("token_hash=")
+                val isAuthReturn = url.contains("access_token=") || url.contains("nx_handoff_at=") || url.contains("token_hash=") || url.contains("code=")
                 if (isAuthReturn) {
                     webView.evaluateJavascript(
                         "(function(){try{if(window.__nxHandleNativeDeepLink&&window.__nxHandleNativeDeepLink($safeJsUrl))return;}catch(e){}window.location.href=$safeJsUrl;})();",
@@ -833,7 +833,7 @@ class MainActivity : AppCompatActivity() {
         fun isNativeApp(): Boolean = true
 
         @JavascriptInterface
-        fun getAppVersion(): String = "1.9.57"
+        fun getAppVersion(): String = "1.9.58"
 
         @JavascriptInterface
         fun areNotificationsEnabled(): Boolean {
