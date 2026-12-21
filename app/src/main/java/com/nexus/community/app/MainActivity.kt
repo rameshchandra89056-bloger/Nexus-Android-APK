@@ -456,7 +456,7 @@ class MainActivity : AppCompatActivity() {
                 // v1.8.0 CRITICAL FIX: NEVER wipe an already-loaded Nexus screen on slow 4G hiccup!
                 if (hasLoadedAppOnce) return
                 val code = error?.errorCode ?: 0
-                if (code == ERROR_UNKNOWN || code == ERROR_REDIRECT_LOOP || code == ERROR_TOO_MANY_REQUESTS) return
+                if (code == ERROR_UNKNOWN || code == ERROR_REDIRECT_LOOP) return
                 if (mainFrameRetryCount < 3) {
                     mainFrameRetryCount++
                     view?.postDelayed({
