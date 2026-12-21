@@ -241,7 +241,7 @@ class IncomingCallActivity : AppCompatActivity() {
         statusPoller = Executors.newSingleThreadScheduledExecutor()
         statusPoller?.scheduleWithFixedDelay({
             try {
-                if (System.currentTimeMillis() - startedAt > 42000L) {
+                if (System.currentTimeMillis() - startedAt > 50000L) {
                     runOnUiThread {
                         stopRingAndVibration()
                         finish()
@@ -313,7 +313,7 @@ class IncomingCallActivity : AppCompatActivity() {
         }
         val mainIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            putExtra("openUrl", "https://nexus-community01.vercel.app/?nx_call_accept=$callDocId")
+            putExtra("openUrl", "https://nexus-community01.vercel.app/?nx_call_accept=${java.net.URLEncoder.encode(callDocId, "UTF-8")}")
         }
         startActivity(mainIntent)
         finish()

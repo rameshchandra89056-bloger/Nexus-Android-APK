@@ -384,10 +384,10 @@ class CallMonitorService : Service() {
         val awake = pm?.isInteractive ?: true
         val powerSave = (pm?.isPowerSaveMode ?: false) || eco
         return when {
-            powerSave && !awake -> 150000L
-            !awake -> 45000L
-            powerSave -> 90000L
-            else -> 20000L
+            powerSave && !awake -> 90000L
+            !awake -> 22000L
+            powerSave -> 55000L
+            else -> 10000L
         }
     }
 
@@ -603,7 +603,18 @@ class CallMonitorService : Service() {
                 val bFrom = p.optString("fromUser", "")
                 val bType = p.optString("type", "dm").ifBlank { "dm" }
                 prefs.edit().putLong(KEY_LAST_BEACON_TS, ts).apply()
-                if (bType == "dm") {
+                if (bType == "call") {
+                    val cAge = System.currentTimeMillis() - ts
+                    if (cAge in 0..50000L) {
+                        val cid = Regex("nx_call_accept=([^&]+)").find(bUrl)?.groupValues?.getOrNull(1)?.let { java.net.URLDecoder.decode(it, "UTF-8") } ?: "call_$ts"
+                        if (cid != lastAlertedCallId) {
+                            lastAlertedCallId = cid
+                            val cMode = if (bTitle.contains("video", ignoreCase = true)) "video" else "audio"
+                            val cName = bBody.substringBefore(" is calling").ifBlank { bFrom.ifBlank { "Friend" } }
+                            launchFullScreenCallAlert(cid, bFrom.ifBlank { "friend" }, cName, cMode)
+                        }
+                    }
+                } else if (bType == "dm") {
                     prefs.edit().putLong(KEY_LAST_DM_TS, maxOf(prefs.getLong(KEY_LAST_DM_TS, 0L), ts)).apply()
                     showDmNotification(bFrom.ifBlank { "nexus" }, bTitle, bBody)
                 } else {
@@ -815,7 +826,7 @@ class CallMonitorService : Service() {
                 val callDocId = row.optString("id", "")
                 val updatedAt = row.optLong("updated_at", 0L)
                 val ageMs = System.currentTimeMillis() - updatedAt
-                if (callDocId.isNotEmpty() && ageMs in 0..42000L && callDocId != lastAlertedCallId) {
+                if (callDocId.isNotEmpty() && ageMs in 0..52000L && callDocId != lastAlertedCallId) {
                     lastAlertedCallId = callDocId
                     val caller = row.optString("caller", "Friend")
                     val callerName = row.optString("callerName", "").takeIf { it.isNotBlank() && it != "null" } ?: caller

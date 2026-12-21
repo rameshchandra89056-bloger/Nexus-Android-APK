@@ -60,7 +60,7 @@ class MonitorWakeReceiver : BroadcastReceiver() {
             } catch (_: Exception) {
             } finally {
                 try { if (wl?.isHeld == true) wl.release() } catch (_: Exception) {}
-                val ecoWake = prefs.getBoolean(CallMonitorService.KEY_BATTERY_ECO, false); scheduleNextDirectAlarm(context, if (ecoWake) 120000L else 45000L)
+                val ecoWake = prefs.getBoolean(CallMonitorService.KEY_BATTERY_ECO, false); scheduleNextDirectAlarm(context, if (ecoWake) 75000L else 22000L)
                 pendingResult.finish()
             }
         }.start()
@@ -71,7 +71,7 @@ class MonitorWakeReceiver : BroadcastReceiver() {
             val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
             val i = Intent(ctx, MonitorWakeReceiver::class.java).apply { action = CallMonitorService.ACTION_DOZE_HEARTBEAT }
             val pi = PendingIntent.getBroadcast(ctx, 7101, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-            val triggerAt = SystemClock.elapsedRealtime() + delayMs.coerceAtLeast(25000L)
+            val triggerAt = SystemClock.elapsedRealtime() + delayMs.coerceAtLeast(15000L)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
             else am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
         } catch (_: Exception) {}
@@ -149,9 +149,22 @@ class MonitorWakeReceiver : BroadcastReceiver() {
                             val bType = p.optString("type", "dm").ifBlank { "dm" }
                             val resolved = if (bUrl.startsWith("https://")) bUrl else (MainActivity.HOME_URL + if (bUrl.startsWith("/")) bUrl else "/$bUrl")
                             prefs.edit().putLong(CallMonitorService.KEY_LAST_BEACON_TS, ts).apply()
-                            if (bType == "dm") prefs.edit().putLong(CallMonitorService.KEY_LAST_DM_TS, maxOf(prefs.getLong(CallMonitorService.KEY_LAST_DM_TS, 0L), ts)).apply()
-                            else if (bType == "group" || bType == "mention") prefs.edit().putLong(CallMonitorService.KEY_LAST_GRP_TS, maxOf(prefs.getLong(CallMonitorService.KEY_LAST_GRP_TS, 0L), ts)).apply()
-                            fireLockScreenNotif(ctx, bTitle, bBody, resolved, CallMonitorService.NOTIF_DM_ID + ((bTitle + bType).hashCode() and 0xFF))
+                            if (bType == "call") {
+                                if ((System.currentTimeMillis() - ts) in 0..52000L) {
+                                    val cid = Regex("nx_call_accept=([^&]+)").find(bUrl)?.groupValues?.getOrNull(1)?.let { java.net.URLDecoder.decode(it, "UTF-8") } ?: "call_$ts"
+                                    if (cid != CallMonitorService.lastAlertedCallId) {
+                                        CallMonitorService.lastAlertedCallId = cid
+                                        val cMode = if (bTitle.contains("video", ignoreCase = true)) "video" else "audio"
+                                        val cFrom = p.optString("fromUser", "friend").ifBlank { "friend" }
+                                        val cName = bBody.substringBefore(" is calling").ifBlank { cFrom }
+                                        fireFullScreenCallNotif(ctx, cid, cFrom, cName, cMode)
+                                    }
+                                }
+                            } else {
+                                if (bType == "dm") prefs.edit().putLong(CallMonitorService.KEY_LAST_DM_TS, maxOf(prefs.getLong(CallMonitorService.KEY_LAST_DM_TS, 0L), ts)).apply()
+                                else if (bType == "group" || bType == "mention") prefs.edit().putLong(CallMonitorService.KEY_LAST_GRP_TS, maxOf(prefs.getLong(CallMonitorService.KEY_LAST_GRP_TS, 0L), ts)).apply()
+                                fireLockScreenNotif(ctx, bTitle, bBody, resolved, CallMonitorService.NOTIF_DM_ID + ((bTitle + bType).hashCode() and 0xFF))
+                            }
                         }
                     }
                 }
@@ -197,18 +210,13 @@ class MonitorWakeReceiver : BroadcastReceiver() {
                     val row = cArr.getJSONObject(0)
                     val callId = row.optString("id", "")
                     val upd = row.optLong("updated_at", 0L)
-                    if (callId.isNotEmpty() && (System.currentTimeMillis() - upd) in 0..42000L && callId != CallMonitorService.lastAlertedCallId) {
+                    if (callId.isNotEmpty() && (System.currentTimeMillis() - upd) in 0..52000L && callId != CallMonitorService.lastAlertedCallId) {
                         CallMonitorService.lastAlertedCallId = callId
                         val p = row.optJSONObject("payload")
                         val caller = row.optString("caller", "Friend")
                         val callerName = p?.optString("callerName", caller) ?: caller
                         val mode = p?.optString("mode", "audio") ?: "audio"
-                        val callIntent = Intent(ctx, IncomingCallActivity::class.java).apply {
-                            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                            putExtra("callDocId", callId); putExtra("caller", caller); putExtra("callerName", callerName); putExtra("mode", mode)
-                        }
-                        try { ctx.startActivity(callIntent) } catch (_: Exception) {}
-                        fireLockScreenNotif(ctx, if (mode == "video") "Nexus Video Call" else "Nexus Voice Call", "$callerName is calling you...", "${MainActivity.HOME_URL}/dm/$caller", CallMonitorService.NOTIF_CALL_ID)
+                        fireFullScreenCallNotif(ctx, callId, caller, callerName, mode)
                     }
                 }
             }
@@ -223,17 +231,12 @@ class MonitorWakeReceiver : BroadcastReceiver() {
                         val status = fields?.optJSONObject("status")?.optString("stringValue", "") ?: ""
                         val callId = fields?.optJSONObject("callDocId")?.optString("stringValue", "") ?: ""
                         val upd = if (fields != null) readFsTs(fields, "updatedAt").let { if (it > 0L) it else readFsTs(fields, "createdAt") } else 0L
-                        if (status == "ringing" && (System.currentTimeMillis() - upd) in 0..42000L && callId.isNotEmpty() && callId != CallMonitorService.lastAlertedCallId) {
+                        if (status == "ringing" && (System.currentTimeMillis() - upd) in 0..52000L && callId.isNotEmpty() && callId != CallMonitorService.lastAlertedCallId) {
                             CallMonitorService.lastAlertedCallId = callId
                             val caller = fields?.optJSONObject("caller")?.optString("stringValue", "Friend") ?: "Friend"
                             val callerName = fields?.optJSONObject("callerName")?.optString("stringValue", caller) ?: caller
                             val mode = fields?.optJSONObject("mode")?.optString("stringValue", "audio") ?: "audio"
-                            val callIntent = Intent(ctx, IncomingCallActivity::class.java).apply {
-                                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                                putExtra("callDocId", callId); putExtra("caller", caller); putExtra("callerName", callerName); putExtra("mode", mode)
-                            }
-                            try { ctx.startActivity(callIntent) } catch (_: Exception) {}
-                            fireLockScreenNotif(ctx, if (mode == "video") "Nexus Video Call" else "Nexus Voice Call", "$callerName is calling you...", "${MainActivity.HOME_URL}/dm/$caller", CallMonitorService.NOTIF_CALL_ID)
+                            fireFullScreenCallNotif(ctx, callId, caller, callerName, mode)
                         }
                     }
                 } finally { c.disconnect() }
@@ -460,6 +463,36 @@ class MonitorWakeReceiver : BroadcastReceiver() {
                 }
             } finally { c.disconnect() }
         } catch (_: Exception) {}
+    }
+
+    private fun fireFullScreenCallNotif(ctx: Context, callDocId: String, caller: String, callerName: String, mode: String) {
+        CallMonitorService.ensureChannels(ctx)
+        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val callIntent = Intent(ctx, IncomingCallActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra("callDocId", callDocId)
+            putExtra("caller", caller)
+            putExtra("callerName", callerName)
+            putExtra("mode", mode)
+        }
+        val fullPi = PendingIntent.getActivity(ctx, callDocId.hashCode(), callIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val isVid = mode == "video" || mode == "screen"
+        val notif = NotificationCompat.Builder(ctx, CallMonitorService.CHANNEL_CALL)
+            .setSmallIcon(R.drawable.ic_stat_nexus)
+            .setLargeIcon(CallMonitorService.getNexusLargeIcon(ctx))
+            .setColor(Color.parseColor("#10B981"))
+            .setContentTitle(if (isVid) "Nexus Video Call" else "Nexus Voice Call")
+            .setContentText("$callerName (@$caller) is calling you...")
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setOngoing(true)
+            .setAutoCancel(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setFullScreenIntent(fullPi, true)
+            .setContentIntent(fullPi)
+            .build()
+        nm.notify(CallMonitorService.NOTIF_CALL_ID, notif)
+        try { ctx.startActivity(callIntent) } catch (_: Exception) {}
     }
 
     private fun fireLockScreenNotif(ctx: Context, title: String, body: String, openUrl: String, notifId: Int) {
