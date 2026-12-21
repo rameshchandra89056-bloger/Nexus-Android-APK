@@ -27,6 +27,7 @@ import java.net.URLEncoder
 class MonitorWakeReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val prefs = context.getSharedPreferences(CallMonitorService.PREFS_NAME, Context.MODE_PRIVATE)
+        if (prefs.getBoolean("decoy_mode_active", false)) return
         val savedUser = prefs.getString(CallMonitorService.KEY_USERNAME, "") ?: ""
         if (savedUser.isBlank() || MainActivity.isForeground) return
 

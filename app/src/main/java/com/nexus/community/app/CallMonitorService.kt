@@ -405,6 +405,7 @@ class CallMonitorService : Service() {
     private fun runSingleEcoCheck() {
         if (MainActivity.isForeground || !isNetworkConnected()) return
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        if (prefs.getBoolean("decoy_mode_active", false)) return
         val username = prefs.getString(KEY_USERNAME, "") ?: ""
         if (username.isBlank()) return
 

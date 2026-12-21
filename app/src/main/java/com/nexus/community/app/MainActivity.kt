@@ -820,7 +820,7 @@ class MainActivity : AppCompatActivity() {
         fun isNativeApp(): Boolean = true
 
         @JavascriptInterface
-        fun getAppVersion(): String = "1.9.55"
+        fun getAppVersion(): String = "1.9.56"
 
         @JavascriptInterface
         fun areNotificationsEnabled(): Boolean {
@@ -917,6 +917,8 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun showNotificationWithUrl(title: String, body: String, targetPath: String) {
             try {
+                val decoyOn = getSharedPreferences(CallMonitorService.PREFS_NAME, MODE_PRIVATE).getBoolean("decoy_mode_active", false)
+                if (decoyOn) return
                 // v1.8.5 Smart Same-Chat Suppression: Never fire OS banner if user is actively inside this exact DM/Group!
                 if (isForeground) {
                     val pLow = targetPath.lowercase()
@@ -975,6 +977,22 @@ class MainActivity : AppCompatActivity() {
                     .edit().putString("app_theme_mode", clean).apply()
             } catch (_: Exception) {}
             runOnUiThread { applyNativeSystemBars(clean) }
+        }
+
+        @JavascriptInterface
+        fun setDecoyMode(active: Boolean) {
+            try {
+                getSharedPreferences(CallMonitorService.PREFS_NAME, MODE_PRIVATE)
+                    .edit().putBoolean("decoy_mode_active", active).apply()
+                if (active) {
+                    CallMonitorService.cancelIncomingNotification(applicationContext)
+                    val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                    nm.cancelAll()
+                    IncomingCallActivity.currentInstance?.let { act ->
+                        act.runOnUiThread { act.finish() }
+                    }
+                }
+            } catch (_: Exception) {}
         }
 
         @JavascriptInterface
