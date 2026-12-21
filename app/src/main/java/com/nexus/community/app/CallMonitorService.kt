@@ -71,7 +71,6 @@ class CallMonitorService : Service() {
         @Volatile var sbQuotaPausedUntilMs: Long = 0L
         @Volatile var activeInstance: CallMonitorService? = null
         @Volatile var pollCycleCounter: Long = 0L
-        @Volatile var idleSleepCycles: Int = 0
         @Volatile private var cachedLargeIcon: Bitmap? = null
 
         fun getNexusLargeIcon(ctx: Context): Bitmap? {
@@ -384,16 +383,11 @@ class CallMonitorService : Service() {
         val pm = try { getSystemService(Context.POWER_SERVICE) as PowerManager } catch (_: Exception) { null }
         val awake = pm?.isInteractive ?: true
         val powerSave = (pm?.isPowerSaveMode ?: false) || eco
-        if (awake) {
-            idleSleepCycles = 0
-            return if (powerSave) 90000L else 20000L
-        }
-        val quiet = ++idleSleepCycles
         return when {
-            powerSave -> 180000L
-            quiet >= 16 -> 180000L
-            quiet >= 6 -> 90000L
-            else -> 45000L
+            powerSave && !awake -> 150000L
+            !awake -> 45000L
+            powerSave -> 90000L
+            else -> 20000L
         }
     }
 
@@ -451,7 +445,7 @@ class CallMonitorService : Service() {
                 prefs.edit().putLong(KEY_LAST_GRP_TS, initTs).apply()
                 initTs
             }
-            val qPath = "/nexus_group_msgs?select=created_at,room_id,payload&room_id=not.in.(__nexus_follows__,__nexus_presence__,__nexus_official_stories__,__nexus_user_stories__)&created_at=gt.$lastGrpTs&order=created_at.desc&limit=2"
+            val qPath = "/nexus_group_msgs?select=created_at,room_id,payload&room_id=not.in.(__nexus_follows__,__nexus_presence__,__nexus_official_stories__,__nexus_user_stories__)&created_at=gt.$lastGrpTs&order=created_at.desc&limit=3"
             var code = -1
             var body = ""
             for (baseUrl in arrayOf(SB_PROXY_BASE, SB_DIRECT_BASE)) {
@@ -516,7 +510,6 @@ class CallMonitorService : Service() {
     }
 
     private fun showGroupNotification(roomId: String, senderName: String, bodyText: String) {
-        idleSleepCycles = 0
         if (MainActivity.isForeground && MainActivity.activeGroupRoom == roomId.lowercase().trim()) return
         val openIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -845,7 +838,7 @@ class CallMonitorService : Service() {
             val myFlat = myClean.replace(Regex("[_.-]+"), "")
             val safeU = URLEncoder.encode(myClean, "UTF-8")
             val toFilter = if (myFlat.isNotEmpty() && myFlat != myClean) "to_user=in.($safeU,${URLEncoder.encode(myFlat, "UTF-8")})" else "to_user=eq.$safeU"
-            val qPath = "/nexus_dms?select=created_at,from_user,payload&$toFilter&created_at=gt.$lastNotifiedTs&order=created_at.desc&limit=2"
+            val qPath = "/nexus_dms?select=created_at,from_user,payload&$toFilter&created_at=gt.$lastNotifiedTs&order=created_at.desc&limit=3"
             var code = -1
             var body = ""
             for (baseUrl in arrayOf(SB_PROXY_BASE, SB_DIRECT_BASE)) {
@@ -997,7 +990,6 @@ class CallMonitorService : Service() {
     }
 
     private fun showDmNotification(fromUser: String, fromName: String, bodyText: String) {
-        idleSleepCycles = 0
         if (MainActivity.isForeground && MainActivity.activeDmPartner == fromUser.lowercase().trim()) return
         val openIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
