@@ -54,17 +54,38 @@ class NexusRichWebView @JvmOverloads constructor(
 
             Thread {
                 try {
-                    val bytes = context.contentResolver.openInputStream(contentUri)?.use { it.readBytes() }
-                    if (bytes != null && bytes.isNotEmpty() && bytes.size <= 5 * 1024 * 1024) {
-                        var outMime = rawMime
+                    // v1.9.32 OOM SHIELD: Strictly cap stream read at 5MB (never loads giant 20MB clipboard photos into RAM!)
+                    val maxBytes = 5 * 1024 * 1024
+                    val bytes = context.contentResolver.openInputStream(contentUri)?.use { inp ->
+                        val out = ByteArrayOutputStream()
+                        val buf = ByteArray(16384)
+                        var total = 0
+                        var overflow = false
+                        while (true) {
+                            val n = inp.read(buf)
+                            if (n <= 0) break
+                            total += n
+                            if (total > maxBytes) { overflow = true; break }
+                            out.write(buf, 0, n)
+                        }
+                        if (overflow) null else out.toByteArray()
+                    }
+                    if (bytes != null && bytes.isNotEmpty()) {
+                        var outMime = rawMime.lowercase().replace(Regex("[^a-z0-9/+.-]"), "")
+                        if (!outMime.startsWith("image/")) outMime = "image/png"
                         var finalBytes = bytes
 
-                        // Keep animated GIF & WebP stickers intact if <= 650 KB; compress big static screenshots cleanly
-                        val isAnimatedFormat = rawMime.equals("image/gif", ignoreCase = true) ||
-                            rawMime.equals("image/webp", ignoreCase = true)
+                        // Keep animated GIF & WebP stickers intact if <= 650 KB; downsample big static screenshots safely with inSampleSize
+                        val isAnimatedFormat = outMime == "image/gif" || outMime == "image/webp"
 
                         if (!isAnimatedFormat || bytes.size > 650 * 1024) {
-                            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                            var sample = 1
+                            val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+                            while (maxDim / sample > 1560) sample *= 2
+                            val decOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+                            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decOpts)
                             if (bmp != null) {
                                 val maxSide = 780f
                                 val scale = min(1f, maxSide / maxOf(bmp.width, bmp.height).toFloat())
@@ -94,7 +115,7 @@ class NexusRichWebView @JvmOverloads constructor(
                             evaluateJavascript(js, null)
                         }
                     }
-                } catch (_: Exception) {
+                } catch (_: Throwable) {
                 } finally {
                     try {
                         inputContentInfo.releasePermission()
