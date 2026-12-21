@@ -410,7 +410,7 @@ class CallMonitorService : Service() {
 
         val cycle = ++pollCycleCounter
         val nowMs = System.currentTimeMillis()
-        // v1.9.32 ZERO-FIRESTORE-READ SUPABASE-PRIMARY BEACON MODE (0 Firestore reads/day while Supabase healthy + auto Firebase failover!)
+        // v1.9.33 ZERO-FIRESTORE-READ SUPABASE-PRIMARY BEACON MODE (0 Firestore reads/day while Supabase healthy + auto Firebase failover!)
         val sbOkNow = !isSbPaused(this)
         if (sbOkNow) {
             val sbBeaconOk = pollSupabaseApkAlertBeacon(username)
@@ -445,7 +445,7 @@ class CallMonitorService : Service() {
                 prefs.edit().putLong(KEY_LAST_GRP_TS, initTs).apply()
                 initTs
             }
-            val qPath = "/nexus_group_msgs?select=created_at,room_id,payload&room_id=not.in.(__nexus_follows__,__nexus_presence__,__nexus_official_stories__,__nexus_user_stories__)&created_at=gt.$lastGrpTs&order=created_at.desc&limit=4"
+            val qPath = "/nexus_group_msgs?select=created_at,room_id,payload&room_id=not.in.(__nexus_follows__,__nexus_presence__,__nexus_official_stories__,__nexus_user_stories__)&created_at=gt.$lastGrpTs&order=created_at.desc&limit=3"
             var code = -1
             var body = ""
             for (baseUrl in arrayOf(SB_PROXY_BASE, SB_DIRECT_BASE)) {
@@ -470,15 +470,17 @@ class CallMonitorService : Service() {
             if (code !in 200..299) return false
             val arr = JSONArray(body)
             if (arr.length() == 0) return true
+            var highestRowTs = lastGrpTs
             var maxTs = lastGrpTs
             var bestRoom = ""
             var bestSender = ""
             var bestText = ""
             for (i in 0 until arr.length()) {
                 val row = arr.optJSONObject(i) ?: continue
+                val createdAt = row.optLong("created_at", 0L)
+                if (createdAt > highestRowTs) highestRowTs = createdAt
                 val roomId = row.optString("room_id", "")
                 if (roomId.isBlank() || roomId.startsWith("__")) continue
-                val createdAt = row.optLong("created_at", 0L)
                 val payload = row.optJSONObject("payload") ?: continue
                 if (payload.optBoolean("deleted", false)) continue
                 val fromU = payload.optString("username", "").lowercase().trim()
@@ -497,8 +499,10 @@ class CallMonitorService : Service() {
                     }
                 }
             }
+            if (highestRowTs > lastGrpTs) {
+                prefs.edit().putLong(KEY_LAST_GRP_TS, highestRowTs).apply()
+            }
             if (maxTs > lastGrpTs && bestSender.isNotBlank()) {
-                prefs.edit().putLong(KEY_LAST_GRP_TS, maxTs).apply()
                 showGroupNotification(bestRoom, bestSender, bestText)
             }
             return true
@@ -597,6 +601,9 @@ class CallMonitorService : Service() {
                     prefs.edit().putLong(KEY_LAST_DM_TS, maxOf(prefs.getLong(KEY_LAST_DM_TS, 0L), ts)).apply()
                     showDmNotification(bFrom.ifBlank { "nexus" }, bTitle, bBody)
                 } else {
+                    if (bType == "group" || bType == "mention") {
+                        prefs.edit().putLong(KEY_LAST_GRP_TS, maxOf(prefs.getLong(KEY_LAST_GRP_TS, 0L), ts)).apply()
+                    }
                     val resolved = if (bUrl.startsWith("https://")) bUrl else (MainActivity.HOME_URL + if (bUrl.startsWith("/")) bUrl else "/$bUrl")
                     val openIntent = Intent(this, MainActivity::class.java).apply {
                         flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -766,7 +773,7 @@ class CallMonitorService : Service() {
             } else {
                 "receiver=eq.$safeU"
             }
-            val qPath = "/nexus_calls_sb?$recvFilter&status=eq.ringing&order=updated_at.desc&limit=1"
+            val qPath = "/nexus_calls_sb?select=id,caller,updated_at,payload&$recvFilter&status=eq.ringing&order=updated_at.desc&limit=1"
             var code = -1
             var body = ""
             for (baseUrl in arrayOf(SB_PROXY_BASE, SB_DIRECT_BASE)) {
@@ -829,7 +836,7 @@ class CallMonitorService : Service() {
             val myFlat = myClean.replace(Regex("[_.-]+"), "")
             val safeU = URLEncoder.encode(myClean, "UTF-8")
             val toFilter = if (myFlat.isNotEmpty() && myFlat != myClean) "to_user=in.($safeU,${URLEncoder.encode(myFlat, "UTF-8")})" else "to_user=eq.$safeU"
-            val qPath = "/nexus_dms?select=created_at,from_user,payload&$toFilter&created_at=gt.$lastNotifiedTs&order=created_at.desc&limit=6"
+            val qPath = "/nexus_dms?select=created_at,from_user,payload&$toFilter&created_at=gt.$lastNotifiedTs&order=created_at.desc&limit=3"
             var code = -1
             var body = ""
             for (baseUrl in arrayOf(SB_PROXY_BASE, SB_DIRECT_BASE)) {
@@ -854,6 +861,7 @@ class CallMonitorService : Service() {
             if (code !in 200..299) return false
             val arr = JSONArray(body)
             if (arr.length() == 0) return true
+            var highestRowTs = lastNotifiedTs
             var maxTs = lastNotifiedTs
             var bestFrom = ""
             var bestName = ""
@@ -861,6 +869,7 @@ class CallMonitorService : Service() {
             for (i in 0 until arr.length()) {
                 val row = arr.optJSONObject(i) ?: continue
                 val createdAt = row.optLong("created_at", 0L)
+                if (createdAt > highestRowTs) highestRowTs = createdAt
                 val payload = row.optJSONObject("payload") ?: continue
                 if (payload.optBoolean("seen", false) || payload.optBoolean("deleted", false)) continue
                 val fromUser = row.optString("from_user", "").lowercase().trim()
@@ -877,8 +886,10 @@ class CallMonitorService : Service() {
                     }
                 }
             }
+            if (highestRowTs > lastNotifiedTs) {
+                prefs.edit().putLong(KEY_LAST_DM_TS, highestRowTs).apply()
+            }
             if (maxTs > lastNotifiedTs && bestFrom.isNotBlank()) {
-                prefs.edit().putLong(KEY_LAST_DM_TS, maxTs).apply()
                 showDmNotification(bestFrom, bestName, bestText)
             }
             return true

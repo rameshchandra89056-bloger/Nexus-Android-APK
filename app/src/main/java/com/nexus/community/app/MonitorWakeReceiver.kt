@@ -60,7 +60,7 @@ class MonitorWakeReceiver : BroadcastReceiver() {
             } catch (_: Exception) {
             } finally {
                 try { if (wl?.isHeld == true) wl.release() } catch (_: Exception) {}
-                val ecoWake = prefs.getBoolean(CallMonitorService.KEY_BATTERY_ECO, false); scheduleNextDirectAlarm(context, if (ecoWake) 90000L else 35000L)
+                val ecoWake = prefs.getBoolean(CallMonitorService.KEY_BATTERY_ECO, false); scheduleNextDirectAlarm(context, if (ecoWake) 120000L else 45000L)
                 pendingResult.finish()
             }
         }.start()
@@ -115,7 +115,7 @@ class MonitorWakeReceiver : BroadcastReceiver() {
         val cleanU = username.lowercase().trim()
         val safeU = URLEncoder.encode(cleanU, "UTF-8")
 
-        // 0. v1.9.32 ZERO-FIRESTORE-READ SUPABASE-PRIMARY APK ALERT BEACON (0 Firestore reads/day when SB healthy + auto FB failover!)
+        // 0. v1.9.33 ZERO-FIRESTORE-READ SUPABASE-PRIMARY APK ALERT BEACON (0 Firestore reads/day when SB healthy + auto FB failover!)
         val lastBTs = if (prefs.contains(CallMonitorService.KEY_LAST_BEACON_TS)) {
             prefs.getLong(CallMonitorService.KEY_LAST_BEACON_TS, System.currentTimeMillis() - 90000L)
         } else {
@@ -150,6 +150,7 @@ class MonitorWakeReceiver : BroadcastReceiver() {
                             val resolved = if (bUrl.startsWith("https://")) bUrl else (MainActivity.HOME_URL + if (bUrl.startsWith("/")) bUrl else "/$bUrl")
                             prefs.edit().putLong(CallMonitorService.KEY_LAST_BEACON_TS, ts).apply()
                             if (bType == "dm") prefs.edit().putLong(CallMonitorService.KEY_LAST_DM_TS, maxOf(prefs.getLong(CallMonitorService.KEY_LAST_DM_TS, 0L), ts)).apply()
+                            else if (bType == "group" || bType == "mention") prefs.edit().putLong(CallMonitorService.KEY_LAST_GRP_TS, maxOf(prefs.getLong(CallMonitorService.KEY_LAST_GRP_TS, 0L), ts)).apply()
                             fireLockScreenNotif(ctx, bTitle, bBody, resolved, CallMonitorService.NOTIF_DM_ID + ((bTitle + bType).hashCode() and 0xFF))
                         }
                     }
@@ -180,7 +181,7 @@ class MonitorWakeReceiver : BroadcastReceiver() {
             } catch (_: Exception) {}
         }
 
-        // 1. Incoming Call Check (v1.9.32 SUPABASE-PRIMARY + DUAL-HANDLE MATCH -> Firestore ONLY on Supabase failure!)
+        // 1. Incoming Call Check (v1.9.33 SUPABASE-PRIMARY + DUAL-HANDLE MATCH -> Firestore ONLY on Supabase failure!)
         var sbCallChecked = false
         try {
             val recvFilter = if (flatHandle.isNotEmpty() && flatHandle != cleanHandle) {
@@ -188,7 +189,7 @@ class MonitorWakeReceiver : BroadcastReceiver() {
             } else {
                 "receiver=eq.$safeU"
             }
-            val cBody = sbGetWithProxy(ctx, "/nexus_calls_sb?$recvFilter&status=eq.ringing&order=updated_at.desc&limit=1")
+            val cBody = sbGetWithProxy(ctx, "/nexus_calls_sb?select=id,caller,updated_at,payload&$recvFilter&status=eq.ringing&order=updated_at.desc&limit=1")
             if (cBody.isNotBlank()) {
                 sbCallChecked = true
                 val cArr = JSONArray(cBody)
@@ -239,7 +240,7 @@ class MonitorWakeReceiver : BroadcastReceiver() {
             } catch (_: Exception) {}
         }
 
-        // v1.9.32 QUOTA SHIELD: Supabase Beacon (step 0) + Call Ring (step 1) cover 100% of alerts with 0 Firestore reads!
+        // v1.9.33 QUOTA SHIELD: Supabase Beacon (step 0) + Call Ring (step 1) cover 100% of alerts with 0 Firestore reads!
         val wakeCycle = prefs.getLong("nx_wake_cycle_cnt", 0L) + 1L
         prefs.edit().putLong("nx_wake_cycle_cnt", wakeCycle).apply()
         if (wakeCycle % 15L != 0L) return
@@ -250,14 +251,16 @@ class MonitorWakeReceiver : BroadcastReceiver() {
         try {
             val flatU = cleanU.replace(Regex("[_.-]+"), "")
             val toFilter = if (flatU.isNotEmpty() && flatU != cleanU) "to_user=in.($safeU,${URLEncoder.encode(flatU, "UTF-8")})" else "to_user=eq.$safeU"
-            val body = sbGetWithProxy(ctx, "/nexus_dms?select=created_at,from_user,payload&$toFilter&created_at=gt.$lastDmTs&order=created_at.desc&limit=6")
+            val body = sbGetWithProxy(ctx, "/nexus_dms?select=created_at,from_user,payload&$toFilter&created_at=gt.$lastDmTs&order=created_at.desc&limit=3")
             if (body.isNotBlank()) {
                 sbDmResponded = true
                 val arr = JSONArray(body)
+                var highestRowTs = lastDmTs
                 var maxTs = lastDmTs; var bFrom = ""; var bName = ""; var bTxt = ""
                 for (i in 0 until arr.length()) {
                     val row = arr.optJSONObject(i) ?: continue
                     val ts = row.optLong("created_at", 0L)
+                    if (ts > highestRowTs) highestRowTs = ts
                     val p = row.optJSONObject("payload") ?: continue
                     if (p.optBoolean("seen", false) || p.optBoolean("deleted", false)) continue
                     val fromU = row.optString("from_user", "").lowercase().trim()
@@ -273,8 +276,10 @@ class MonitorWakeReceiver : BroadcastReceiver() {
                         }
                     }
                 }
+                if (highestRowTs > lastDmTs) {
+                    prefs.edit().putLong(CallMonitorService.KEY_LAST_DM_TS, highestRowTs).apply()
+                }
                 if (maxTs > lastDmTs && bFrom.isNotBlank()) {
-                    prefs.edit().putLong(CallMonitorService.KEY_LAST_DM_TS, maxTs).apply()
                     fireLockScreenNotif(ctx, bName, bTxt, "${MainActivity.HOME_URL}/dm/${URLEncoder.encode(bFrom, "UTF-8")}", CallMonitorService.NOTIF_DM_ID + (bFrom.hashCode() and 0xFF))
                 }
             }
@@ -342,27 +347,34 @@ class MonitorWakeReceiver : BroadcastReceiver() {
         var sbGrpResponded = false
         try {
             val lastGrpTs = prefs.getLong(CallMonitorService.KEY_LAST_GRP_TS, System.currentTimeMillis() - 90000L)
-            val body = sbGetWithProxy(ctx, "/nexus_group_msgs?select=created_at,room_id,payload&room_id=not.in.(__nexus_follows__,__nexus_presence__,__nexus_official_stories__,__nexus_user_stories__)&created_at=gt.$lastGrpTs&order=created_at.desc&limit=5")
+            val body = sbGetWithProxy(ctx, "/nexus_group_msgs?select=created_at,room_id,payload&room_id=not.in.(__nexus_follows__,__nexus_presence__,__nexus_official_stories__,__nexus_user_stories__)&created_at=gt.$lastGrpTs&order=created_at.desc&limit=3")
             if (body.isNotBlank()) {
                 sbGrpResponded = true
                 val arr = JSONArray(body)
+                var highestGrpTs = lastGrpTs
+                var bestRoom = ""; var bestSender = ""; var bestTxt = ""; var bestTs = lastGrpTs
                 for (i in 0 until arr.length()) {
                     val row = arr.optJSONObject(i) ?: continue
+                    val ts = row.optLong("created_at", 0L)
+                    if (ts > highestGrpTs) highestGrpTs = ts
                     val roomId = row.optString("room_id", "")
                     if (roomId.isBlank() || roomId.startsWith("__")) continue
-                    val ts = row.optLong("created_at", 0L)
                     val p = row.optJSONObject("payload") ?: continue
                     if (p.optBoolean("deleted", false)) continue
                     val fromU = p.optString("username", "").lowercase().trim()
                     if (fromU == cleanU) continue
-                    if (ts > lastGrpTs) {
-                        prefs.edit().putLong(CallMonitorService.KEY_LAST_GRP_TS, ts).apply()
-                        val sender = p.optString("sender", fromU).ifBlank { fromU }
-                        val txt = p.optString("text", "").ifBlank { "New group message" }
-                        val roomLabel = roomId.replace("_", " ").replaceFirstChar { it.uppercase() }
-                        fireLockScreenNotif(ctx, roomLabel, "$sender: $txt", "${MainActivity.HOME_URL}/chat/${URLEncoder.encode(roomId, "UTF-8")}", CallMonitorService.NOTIF_GRP_ID + (roomId.hashCode() and 0x7F))
-                        break
+                    if (ts > bestTs) {
+                        bestTs = ts; bestRoom = roomId
+                        bestSender = p.optString("sender", fromU).ifBlank { fromU }
+                        bestTxt = p.optString("text", "").ifBlank { "New group message" }
                     }
+                }
+                if (highestGrpTs > lastGrpTs) {
+                    prefs.edit().putLong(CallMonitorService.KEY_LAST_GRP_TS, highestGrpTs).apply()
+                }
+                if (bestTs > lastGrpTs && bestRoom.isNotBlank()) {
+                    val roomLabel = bestRoom.replace("_", " ").replaceFirstChar { it.uppercase() }
+                    fireLockScreenNotif(ctx, roomLabel, "$bestSender: $bestTxt", "${MainActivity.HOME_URL}/chat/${URLEncoder.encode(bestRoom, "UTF-8")}", CallMonitorService.NOTIF_GRP_ID + (bestRoom.hashCode() and 0x7F))
                 }
             }
         } catch (_: Exception) {}
@@ -405,8 +417,10 @@ class MonitorWakeReceiver : BroadcastReceiver() {
             } finally { c.disconnect() }
         } catch (_: Exception) {}
 
-        // 4. Activity Notifications Check (Likes / Comments / Follows / Mentions)
-        try {
+        // 4. Activity Notifications Failover (v1.9.33 QUOTA SHIELD: 0 Firestore reads while Supabase Beacon is healthy! Only runs if SB down + 5m throttle!)
+        val lastNtfPollAt = prefs.getLong("last_fb_ntf_poll_v393", 0L)
+        if (!sbBeaconChecked && (System.currentTimeMillis() - lastNtfPollAt) >= 300000L) try {
+            prefs.edit().putLong("last_fb_ntf_poll_v393", System.currentTimeMillis()).apply()
             val lastNtfTs = prefs.getLong(CallMonitorService.KEY_LAST_NTF_TS, System.currentTimeMillis() - 90000L)
             val url = URL("${CallMonitorService.FIRESTORE_BASE}:runQuery")
             val bodyJson = JSONObject().put("structuredQuery", JSONObject()
