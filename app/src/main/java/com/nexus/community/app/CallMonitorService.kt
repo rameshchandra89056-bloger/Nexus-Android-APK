@@ -410,7 +410,7 @@ class CallMonitorService : Service() {
 
         val cycle = ++pollCycleCounter
         val nowMs = System.currentTimeMillis()
-        // v1.9.39 ZERO-FIRESTORE-READ SUPABASE-PRIMARY BEACON MODE (0 Firestore reads/day while Supabase healthy + auto Firebase failover!)
+        // v1.9.40 ZERO-FIRESTORE-READ SUPABASE-PRIMARY BEACON MODE (0 Firestore reads/day while Supabase healthy + auto Firebase failover!)
         val sbOkNow = !isSbPaused(this)
         if (sbOkNow) {
             val sbBeaconOk = pollSupabaseApkAlertBeacon(username)
@@ -445,7 +445,7 @@ class CallMonitorService : Service() {
                 prefs.edit().putLong(KEY_LAST_GRP_TS, initTs).apply()
                 initTs
             }
-            val qPath = "/nexus_group_msgs?select=created_at,room_id,payload&room_id=not.in.(__nexus_follows__,__nexus_presence__,__nexus_official_stories__,__nexus_user_stories__)&created_at=gt.$lastGrpTs&order=created_at.desc&limit=3"
+            val qPath = "/nexus_group_msgs?select=created_at,room_id,sender:payload-%3E%3Esender,username:payload-%3E%3Eusername,text:payload-%3E%3Etext,deleted:payload-%3E%3Edeleted,hasMedia:payload-%3E%3E_hasMedia,mediaKind:payload-%3E%3EmediaKind,hasVid:payload-%3E%3EvideoUrl,hasStk:payload-%3Esticker-%3E%3Elabel&room_id=not.in.(__nexus_follows__,__nexus_presence__,__nexus_official_stories__,__nexus_user_stories__)&created_at=gt.$lastGrpTs&order=created_at.desc&limit=3"
             var code = -1
             var body = ""
             for (baseUrl in arrayOf(SB_PROXY_BASE, SB_DIRECT_BASE)) {
@@ -481,21 +481,27 @@ class CallMonitorService : Service() {
                 if (createdAt > highestRowTs) highestRowTs = createdAt
                 val roomId = row.optString("room_id", "")
                 if (roomId.isBlank() || roomId.startsWith("__")) continue
-                val payload = row.optJSONObject("payload") ?: continue
-                if (payload.optBoolean("deleted", false)) continue
-                val fromU = payload.optString("username", "").lowercase().trim()
-                if (fromU == myClean) continue
+                val delFlag = row.optString("deleted", "").equals("true", ignoreCase = true) || row.optBoolean("deleted", false)
+                if (delFlag) continue
+                val fromU = row.optString("username", "").lowercase().trim()
+                if (fromU.isBlank() || fromU == myClean) continue
                 if (createdAt > maxTs) {
                     maxTs = createdAt
                     bestRoom = roomId
-                    bestSender = payload.optString("sender", fromU).ifBlank { fromU }
-                    val rawTxt = payload.optString("text", "")
+                    bestSender = row.optString("sender", fromU).ifBlank { fromU }
+                    val rawTxt = row.optString("text", "").takeIf { it != "null" } ?: ""
+                    val mKind = row.optString("mediaKind", "").lowercase()
+                    val hasVid = row.optString("hasVid", "").let { it.isNotBlank() && it != "null" }
+                    val hasStk = row.optString("hasStk", "").let { it.isNotBlank() && it != "null" }
+                    val hasMed = row.optString("hasMedia", "").equals("true", ignoreCase = true) || row.optBoolean("hasMedia", false)
                     bestText = rawTxt.ifBlank {
-                        if (payload.optString("audioData", "").isNotBlank()) "Voice Note"
-                        else if (payload.optString("videoUrl", "").isNotBlank()) "Video"
-                        else if (payload.optString("imgUrl", "").isNotBlank()) "Photo"
-                        else if (payload.optJSONObject("sticker") != null) "Sticker"
-                        else "New group message"
+                        when {
+                            mKind == "voice" || mKind == "audio" -> "Voice Note"
+                            hasVid || mKind == "video" -> "Video"
+                            hasStk || mKind == "sticker" -> "Sticker"
+                            hasMed || mKind == "photo" -> "Photo"
+                            else -> "New group message"
+                        }
                     }
                 }
             }
@@ -775,7 +781,7 @@ class CallMonitorService : Service() {
             } else {
                 "receiver=eq.$safeU"
             }
-            val qPath = "/nexus_calls_sb?select=id,caller,updated_at,payload&$recvFilter&status=eq.ringing&order=updated_at.desc&limit=1"
+            val qPath = "/nexus_calls_sb?select=id,caller,updated_at,callerName:payload-%3E%3EcallerName,mode:payload-%3E%3Emode&$recvFilter&status=eq.ringing&order=updated_at.desc&limit=1"
             var code = -1
             var body = ""
             for (baseUrl in arrayOf(SB_PROXY_BASE, SB_DIRECT_BASE)) {
@@ -811,10 +817,9 @@ class CallMonitorService : Service() {
                 val ageMs = System.currentTimeMillis() - updatedAt
                 if (callDocId.isNotEmpty() && ageMs in 0..42000L && callDocId != lastAlertedCallId) {
                     lastAlertedCallId = callDocId
-                    val payload = row.optJSONObject("payload")
                     val caller = row.optString("caller", "Friend")
-                    val callerName = payload?.optString("callerName", caller) ?: caller
-                    val mode = payload?.optString("mode", "audio") ?: "audio"
+                    val callerName = row.optString("callerName", "").takeIf { it.isNotBlank() && it != "null" } ?: caller
+                    val mode = row.optString("mode", "audio").takeIf { it.isNotBlank() && it != "null" } ?: "audio"
                     launchFullScreenCallAlert(callDocId, caller, callerName, mode)
                 }
                 return true
@@ -838,7 +843,7 @@ class CallMonitorService : Service() {
             val myFlat = myClean.replace(Regex("[_.-]+"), "")
             val safeU = URLEncoder.encode(myClean, "UTF-8")
             val toFilter = if (myFlat.isNotEmpty() && myFlat != myClean) "to_user=in.($safeU,${URLEncoder.encode(myFlat, "UTF-8")})" else "to_user=eq.$safeU"
-            val qPath = "/nexus_dms?select=created_at,from_user,payload&$toFilter&created_at=gt.$lastNotifiedTs&order=created_at.desc&limit=3"
+            val qPath = "/nexus_dms?select=created_at,from_user,fromName:payload-%3E%3EfromName,text:payload-%3E%3Etext,seen:payload-%3E%3Eseen,deleted:payload-%3E%3Edeleted,hasMedia:payload-%3E%3E_hasMedia,mediaKind:payload-%3E%3EmediaKind,hasVid:payload-%3E%3EvideoUrl,hasStk:payload-%3Esticker-%3E%3Elabel&$toFilter&created_at=gt.$lastNotifiedTs&order=created_at.desc&limit=3"
             var code = -1
             var body = ""
             for (baseUrl in arrayOf(SB_PROXY_BASE, SB_DIRECT_BASE)) {
@@ -872,19 +877,28 @@ class CallMonitorService : Service() {
                 val row = arr.optJSONObject(i) ?: continue
                 val createdAt = row.optLong("created_at", 0L)
                 if (createdAt > highestRowTs) highestRowTs = createdAt
-                val payload = row.optJSONObject("payload") ?: continue
-                if (payload.optBoolean("seen", false) || payload.optBoolean("deleted", false)) continue
+                val isSeen = row.optString("seen", "").equals("true", ignoreCase = true) || row.optBoolean("seen", false)
+                val isDel = row.optString("deleted", "").equals("true", ignoreCase = true) || row.optBoolean("deleted", false)
+                if (isSeen || isDel) continue
                 val fromUser = row.optString("from_user", "").lowercase().trim()
                 if (fromUser.isBlank() || fromUser == myClean || (myFlat.isNotEmpty() && fromUser.replace(Regex("[_.-]+"), "") == myFlat)) continue
                 if (createdAt > maxTs) {
                     maxTs = createdAt
                     bestFrom = fromUser
-                    bestName = payload.optString("fromName", fromUser).ifBlank { fromUser }
-                    bestText = payload.optString("text", "").ifBlank {
-                        if (payload.optString("audioData", "").isNotBlank()) "Voice Note"
-                        else if (payload.optString("videoUrl", "").isNotBlank()) "Video"
-                        else if (payload.optString("imgUrl", "").isNotBlank()) "Photo"
-                        else "New message on Nexus"
+                    bestName = row.optString("fromName", "").takeIf { it.isNotBlank() && it != "null" } ?: fromUser
+                    val rawTxtD = row.optString("text", "").takeIf { it != "null" } ?: ""
+                    val mKindD = row.optString("mediaKind", "").lowercase()
+                    val hasVidD = row.optString("hasVid", "").let { it.isNotBlank() && it != "null" }
+                    val hasStkD = row.optString("hasStk", "").let { it.isNotBlank() && it != "null" }
+                    val hasMedD = row.optString("hasMedia", "").equals("true", ignoreCase = true) || row.optBoolean("hasMedia", false)
+                    bestText = rawTxtD.ifBlank {
+                        when {
+                            mKindD == "voice" || mKindD == "audio" -> "Voice Note"
+                            hasVidD || mKindD == "video" -> "Video"
+                            hasStkD || mKindD == "sticker" -> "Sticker"
+                            hasMedD || mKindD == "photo" -> "Photo"
+                            else -> "New message on Nexus"
+                        }
                     }
                 }
             }
