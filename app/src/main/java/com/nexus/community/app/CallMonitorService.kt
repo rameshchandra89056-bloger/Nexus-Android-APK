@@ -384,10 +384,10 @@ class CallMonitorService : Service() {
         val awake = pm?.isInteractive ?: true
         val powerSave = (pm?.isPowerSaveMode ?: false) || eco
         return when {
-            powerSave && !awake -> 120000L
-            !awake -> 30000L
-            powerSave -> 60000L
-            else -> 15000L
+            powerSave && !awake -> 150000L
+            !awake -> 45000L
+            powerSave -> 90000L
+            else -> 20000L
         }
     }
 
@@ -410,7 +410,7 @@ class CallMonitorService : Service() {
 
         val cycle = ++pollCycleCounter
         val nowMs = System.currentTimeMillis()
-        // v1.9.34 ZERO-FIRESTORE-READ SUPABASE-PRIMARY BEACON MODE (0 Firestore reads/day while Supabase healthy + auto Firebase failover!)
+        // v1.9.36 ZERO-FIRESTORE-READ SUPABASE-PRIMARY BEACON MODE (0 Firestore reads/day while Supabase healthy + auto Firebase failover!)
         val sbOkNow = !isSbPaused(this)
         if (sbOkNow) {
             val sbBeaconOk = pollSupabaseApkAlertBeacon(username)
@@ -603,6 +603,8 @@ class CallMonitorService : Service() {
                 } else {
                     if (bType == "group" || bType == "mention") {
                         prefs.edit().putLong(KEY_LAST_GRP_TS, maxOf(prefs.getLong(KEY_LAST_GRP_TS, 0L), ts)).apply()
+                        val urlLow = bUrl.lowercase()
+                        if (MainActivity.isForeground && MainActivity.activeGroupRoom.isNotBlank() && urlLow.contains("/chat/${MainActivity.activeGroupRoom}")) return true
                     }
                     val resolved = if (bUrl.startsWith("https://")) bUrl else (MainActivity.HOME_URL + if (bUrl.startsWith("/")) bUrl else "/$bUrl")
                     val openIntent = Intent(this, MainActivity::class.java).apply {
