@@ -456,7 +456,7 @@ class MainActivity : AppCompatActivity() {
                 // v1.8.0 CRITICAL FIX: NEVER wipe an already-loaded Nexus screen on slow 4G hiccup!
                 if (hasLoadedAppOnce) return
                 val code = error?.errorCode ?: 0
-                if (code == ERROR_UNKNOWN || code == ERROR_REDIRECT_LOOP) return
+                if (code == ERROR_UNKNOWN || code == ERROR_REDIRECT_LOOP || code == ERROR_TOO_MANY_REQUESTS) return
                 if (mainFrameRetryCount < 3) {
                     mainFrameRetryCount++
                     view?.postDelayed({
@@ -820,7 +820,7 @@ class MainActivity : AppCompatActivity() {
         fun isNativeApp(): Boolean = true
 
         @JavascriptInterface
-        fun getAppVersion(): String = "1.9.46"
+        fun getAppVersion(): String = "1.9.47"
 
         @JavascriptInterface
         fun areNotificationsEnabled(): Boolean {
