@@ -1,4 +1,4 @@
-name: Build Official Nexus Android APK (v1.9.64)
+name: Build Official Nexus Android APK (v1.9.66)
 
 on:
   workflow_dispatch:
@@ -48,33 +48,33 @@ jobs:
 
       - name: Rename Final APK
         run: |
-          cp app/build/outputs/apk/release/app-release.apk Nexus-Official-v1.9.64.apk
+          cp app/build/outputs/apk/release/app-release.apk Nexus-Official-v1.9.66.apk
           cp app/build/outputs/apk/release/app-release.apk Nexus-Official-Latest.apk
-          ls -lh Nexus-Official-v1.9.64.apk Nexus-Official-Latest.apk
+          ls -lh Nexus-Official-v1.9.66.apk Nexus-Official-Latest.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Nexus-Official-v1.9.64-APK
-          path: Nexus-Official-v1.9.64.apk
+          name: Nexus-Official-v1.9.66-APK
+          path: Nexus-Official-v1.9.66.apk
           overwrite: true
           retention-days: 30
 
-      - name: Publish Direct Download Release (v1.9.64)
+      - name: Publish Direct Download Release (v1.9.66)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.9.64
-          name: Nexus Official Android APK (v1.9.64)
+          tag_name: v1.9.66
+          name: Nexus Official Android APK (v1.9.66)
           make_latest: true
           overwrite_files: true
           fail_on_unmatched_files: false
           body: |
-            Official Nexus Community Native Android APK (v1.9.64 — Final Gold Master):
+            Official Nexus Community Native Android APK (v1.9.66 — Final Gold Master):
             - ZERO 'Nexus Eco Sync' & ZERO 'Active apps' Battery Warning (FOREGROUND_SERVICE completely removed!)
             - SWIPE-FROM-RECENTS PROOF NOTIFICATIONS via Android JobScheduler (NexusAlertJobService + Supabase 4-Stream Sync, 0 Firestore reads!)
             - ULTRA-ECO 2-DOC BEACON MODE + ADAPTIVE BACKGROUND CADENCE (97.8% Firebase & Supabase Quota Saver)
             - INSTANT REAL-TIME PRESENCE SYNC (onResume / onPause WebSocket Hooks -> App & Web 100% Match!)
             - 1-TAP GMAIL OTP AUTO-FILL, Gboard Direct Stickers, Full-Screen Calls & 1-Step Hardware Back Navigation
           files: |
-            Nexus-Official-v1.9.64.apk
+            Nexus-Official-v1.9.66.apk
             Nexus-Official-Latest.apk

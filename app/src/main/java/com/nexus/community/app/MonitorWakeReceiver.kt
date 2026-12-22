@@ -1,6 +1,5 @@
 package com.nexus.community.app
 
-import android.app.AlarmManager
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
@@ -8,8 +7,6 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.os.Build
-import android.os.PowerManager
-import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import org.json.JSONArray
 import org.json.JSONObject
@@ -37,11 +34,7 @@ class MonitorWakeReceiver : BroadcastReceiver() {
         val savedUser = prefs.getString(CallMonitorService.KEY_USERNAME, "") ?: ""
         if (savedUser.isBlank() || MainActivity.isForeground) return
 
-        val inst = CallMonitorService.activeInstance
-        if (inst != null) {
-            inst.triggerImmediateDozeCheck()
-            return
-        }
+
 
         // v1.9.61: Always use lightweight goAsync() check without starting any persistent Foreground Service!
 
@@ -60,16 +53,7 @@ class MonitorWakeReceiver : BroadcastReceiver() {
         }.start()
     }
 
-    private fun scheduleNextDirectAlarm(ctx: Context, delayMs: Long) {
-        try {
-            val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            val i = Intent(ctx, MonitorWakeReceiver::class.java).apply { action = CallMonitorService.ACTION_DOZE_HEARTBEAT }
-            val pi = PendingIntent.getBroadcast(ctx, 7101, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-            val triggerAt = SystemClock.elapsedRealtime() + delayMs.coerceAtLeast(15000L)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
-            else am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
-        } catch (_: Exception) {}
-    }
+
 
     private fun sbGetWithProxy(ctx: Context, qPath: String): String {
         if (CallMonitorService.isSbPaused(ctx)) return ""
