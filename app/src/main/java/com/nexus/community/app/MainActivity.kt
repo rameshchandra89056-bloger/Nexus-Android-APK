@@ -14,7 +14,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
-import android.provider.MediaStore
 import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
@@ -825,7 +824,7 @@ class MainActivity : AppCompatActivity() {
         fun isNativeApp(): Boolean = true
 
         @JavascriptInterface
-        fun getAppVersion(): String = "1.9.62"
+        fun getAppVersion(): String = "1.9.63"
 
         @JavascriptInterface
         fun areNotificationsEnabled(): Boolean {
@@ -1113,7 +1112,15 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onStop() {
+        isForeground = false
+        CallMonitorService.onAppBackgrounded(applicationContext)
+        super.onStop()
+    }
+
     override fun onDestroy() {
+        isForeground = false
+        try { CallMonitorService.onAppBackgrounded(applicationContext) } catch (_: Exception) {}
         try {
             if (customView != null) exitFullscreenVideo()
             if (::webView.isInitialized) {

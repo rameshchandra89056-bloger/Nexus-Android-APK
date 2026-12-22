@@ -25,6 +25,12 @@ import java.net.URLEncoder
  * - Checks ALL 5 alert streams: Incoming Calls, 1:1 DMs (SB+FB), Group Chats, Activity Notifications & New Posts!
  */
 class MonitorWakeReceiver : BroadcastReceiver() {
+    companion object {
+        fun runDirectCheck(ctx: Context, username: String) {
+            try { MonitorWakeReceiver().directCheckAllAlerts(ctx, username) } catch (_: Exception) {}
+        }
+    }
+
     override fun onReceive(context: Context, intent: Intent?) {
         val prefs = context.getSharedPreferences(CallMonitorService.PREFS_NAME, Context.MODE_PRIVATE)
         if (prefs.getBoolean("decoy_mode_active", false)) return
@@ -52,7 +58,10 @@ class MonitorWakeReceiver : BroadcastReceiver() {
             } catch (_: Exception) {
             } finally {
                 try { if (wl?.isHeld == true) wl.release() } catch (_: Exception) {}
-                val ecoWake = prefs.getBoolean(CallMonitorService.KEY_BATTERY_ECO, false); scheduleNextDirectAlarm(context, if (ecoWake) 120000L else 45000L)
+                val ecoWake = prefs.getBoolean(CallMonitorService.KEY_BATTERY_ECO, false)
+                val nextMs = if (ecoWake) 95000L else 40000L
+                scheduleNextDirectAlarm(context, nextMs)
+                NexusAlertJobService.scheduleNext(context, nextMs)
                 pendingResult.finish()
             }
         }.start()
@@ -235,12 +244,11 @@ class MonitorWakeReceiver : BroadcastReceiver() {
             } catch (_: Exception) {}
         }
 
-        // v1.9.45 QUOTA SHIELD: Supabase Beacon (step 0) + Call Ring (step 1) cover 100% of alerts with 0 Firestore reads!
+        // v1.9.63 INSTANT SWIPE-CLOSED DM & GROUP CHECK: Always check Supabase 1:1 DMs & Group messages on EVERY wakeup (0 Firestore reads!)
         val wakeCycle = prefs.getLong("nx_wake_cycle_cnt", 0L) + 1L
         prefs.edit().putLong("nx_wake_cycle_cnt", wakeCycle).apply()
-        if (wakeCycle % 15L != 0L) return
 
-        // 2. 1:1 DM Safety-Net Check (runs once every ~30 min; Firestore ONLY if Supabase failed!)
+        // 2. 1:1 DM Check (Supabase EVERY wakeup = 0 Firestore reads; Firestore fallback ONLY if Supabase failed!)
         val lastDmTs = prefs.getLong(CallMonitorService.KEY_LAST_DM_TS, System.currentTimeMillis() - 90000L)
         var sbDmResponded = false
         try {

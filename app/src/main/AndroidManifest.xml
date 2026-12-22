@@ -71,6 +71,12 @@
             android:enabled="false"
             android:exported="false" />
 
+        <service
+            android:name=".NexusAlertJobService"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:enabled="true"
+            android:exported="false" />
+
         <receiver
             android:name=".BootReceiver"
             android:enabled="true"

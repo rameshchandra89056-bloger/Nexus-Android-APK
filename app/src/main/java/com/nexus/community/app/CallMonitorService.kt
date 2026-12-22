@@ -119,11 +119,12 @@ class CallMonitorService : Service() {
                 ed.remove(KEY_LAST_DM_TS).remove(KEY_LAST_GRP_TS).remove(KEY_LAST_NTF_TS).remove(KEY_LAST_POST_TS).remove(KEY_LAST_BEACON_TS)
             }
             ed.apply()
-            // v1.9.61 NO-FGS CLEAN MODE: Zero permanent "Nexus Eco Sync" notification & Zero Android "Active apps" battery warning!
+            // v1.9.63 SWIPE-PROOF ZERO-FGS MODE: Zero permanent "Nexus Eco Sync", Zero "Active apps" warning, 100% swipe-closed JobScheduler alerts!
             ensureChannels(ctx)
             try { ctx.stopService(Intent(ctx, CallMonitorService::class.java)) } catch (_: Exception) {}
+            NexusAlertJobService.scheduleNext(ctx, 30000L)
             if (!MainActivity.isForeground) {
-                scheduleFailsafeWakeAlarm(ctx, 30000L)
+                scheduleFailsafeWakeAlarm(ctx, 35000L)
             }
         }
 
@@ -158,8 +159,9 @@ class CallMonitorService : Service() {
             val prefs = ctx.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
             val u = prefs.getString(KEY_USERNAME, "") ?: ""
             if (u.isBlank()) return
-            // v1.9.61: Lightweight AlarmManager wakeup only (Zero foreground service, zero battery warning, zero persistent banner!)
-            scheduleFailsafeWakeAlarm(ctx, 25000L)
+            // v1.9.63: Schedule Swipe-Proof JobScheduler + AlarmManager backup (Zero FGS, zero Active apps warning!)
+            NexusAlertJobService.scheduleNext(ctx, 25000L)
+            scheduleFailsafeWakeAlarm(ctx, 35000L)
         }
 
         fun stopAll(ctx: Context) {
@@ -173,6 +175,7 @@ class CallMonitorService : Service() {
                 .remove(KEY_LAST_BEACON_TS)
                 .apply()
             cancelIncomingNotification(ctx)
+            NexusAlertJobService.cancel(ctx)
             try { ctx.stopService(Intent(ctx, CallMonitorService::class.java)) } catch (_: Exception) {}
         }
 
