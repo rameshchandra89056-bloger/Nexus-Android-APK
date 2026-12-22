@@ -79,9 +79,10 @@ class NexusAlertJobService : JobService() {
             } finally {
                 val eco = prefs.getBoolean(CallMonitorService.KEY_BATTERY_ECO, false)
                 val nextDelay = if (eco) 90000L else 35000L
+                // v1.9.64 OEM FIX: Finish active job FIRST so Realme/ColorOS/MIUI JobScheduler never drops the same-ID reschedule!
+                try { jobFinished(params, false) } catch (_: Exception) {}
                 scheduleNext(appCtx, nextDelay)
                 CallMonitorService.scheduleFailsafeWakeAlarm(appCtx, nextDelay + 15000L)
-                try { jobFinished(params, false) } catch (_: Exception) {}
             }
         }.also { it.start() }
         return true
