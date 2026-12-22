@@ -31,7 +31,13 @@ class MonitorWakeReceiver : BroadcastReceiver() {
         val savedUser = prefs.getString(CallMonitorService.KEY_USERNAME, "") ?: ""
         if (savedUser.isBlank() || MainActivity.isForeground) return
 
-        // v1.9.61 ZERO-STICKY SILENT BACKGROUND POLL (Works on ALL Android 8-16 with ZERO Foreground Service & ZERO Active Apps warning!)
+        val inst = CallMonitorService.activeInstance
+        if (inst != null) {
+            inst.triggerImmediateDozeCheck()
+            return
+        }
+
+        // v1.9.61: Always use lightweight goAsync() check without starting any persistent Foreground Service!
 
         val pendingResult = goAsync()
         Thread {
@@ -46,15 +52,7 @@ class MonitorWakeReceiver : BroadcastReceiver() {
             } catch (_: Exception) {
             } finally {
                 try { if (wl?.isHeld == true) wl.release() } catch (_: Exception) {}
-                val pmChk = try { context.getSystemService(Context.POWER_SERVICE) as PowerManager } catch (_: Exception) { null }
-                val isAwake = pmChk?.isInteractive ?: false
-                val isPwrSave = (pmChk?.isPowerSaveMode ?: false) || prefs.getBoolean(CallMonitorService.KEY_BATTERY_ECO, false)
-                val nextMs = when {
-                    isPwrSave -> 120000L
-                    !isAwake -> 95000L
-                    else -> 35000L
-                }
-                scheduleNextDirectAlarm(context, nextMs)
+                val ecoWake = prefs.getBoolean(CallMonitorService.KEY_BATTERY_ECO, false); scheduleNextDirectAlarm(context, if (ecoWake) 120000L else 45000L)
                 pendingResult.finish()
             }
         }.start()
@@ -164,7 +162,7 @@ class MonitorWakeReceiver : BroadcastReceiver() {
                 }
             }
         } catch (_: Exception) {}
-        if (!sbBeaconChecked && CallMonitorService.isSbPaused(ctx)) {
+        if (!sbBeaconChecked) {
             try {
                 val bConn = (URL("${CallMonitorService.FIRESTORE_BASE}/nexus_ring_inbox/$safeDoc").openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"; connectTimeout = 3000; readTimeout = 3000
@@ -215,7 +213,7 @@ class MonitorWakeReceiver : BroadcastReceiver() {
                 }
             }
         } catch (_: Exception) {}
-        if (!sbCallChecked && CallMonitorService.isSbPaused(ctx)) {
+        if (!sbCallChecked) {
             try {
                 val u = URL("${CallMonitorService.FIRESTORE_BASE}/nexus_ring_inbox/$safeU")
                 val c = (u.openConnection() as HttpURLConnection).apply { requestMethod = "GET"; connectTimeout = 3200; readTimeout = 3200 }
@@ -282,7 +280,7 @@ class MonitorWakeReceiver : BroadcastReceiver() {
             }
         } catch (_: Exception) {}
 
-        if (!sbDmResponded && CallMonitorService.isSbPaused(ctx)) {
+        if (!sbDmResponded) {
             try {
                 val url = URL("${CallMonitorService.FIRESTORE_BASE}:runQuery")
                 val flatU2 = cleanU.replace(Regex("[_.-]+"), "")
@@ -376,7 +374,7 @@ class MonitorWakeReceiver : BroadcastReceiver() {
             }
         } catch (_: Exception) {}
         // 3B. Firestore Group Chat Failover Check (ONLY if Supabase was unavailable!)
-        if (!sbGrpResponded && CallMonitorService.isSbPaused(ctx)) try {
+        if (!sbGrpResponded) try {
             val lastGrpTsFb = prefs.getLong(CallMonitorService.KEY_LAST_GRP_TS, System.currentTimeMillis() - 90000L)
             val url = URL("${CallMonitorService.FIRESTORE_BASE}:runQuery")
             val bodyJson = JSONObject().put("structuredQuery", JSONObject()
@@ -416,7 +414,7 @@ class MonitorWakeReceiver : BroadcastReceiver() {
 
         // 4. Activity Notifications Failover (v1.9.45 QUOTA SHIELD: 0 Firestore reads while Supabase Beacon is healthy! Only runs if SB down + 5m throttle!)
         val lastNtfPollAt = prefs.getLong("last_fb_ntf_poll_v393", 0L)
-        if (!sbBeaconChecked && CallMonitorService.isSbPaused(ctx) && (System.currentTimeMillis() - lastNtfPollAt) >= 300000L) try {
+        if (!sbBeaconChecked && (System.currentTimeMillis() - lastNtfPollAt) >= 300000L) try {
             prefs.edit().putLong("last_fb_ntf_poll_v393", System.currentTimeMillis()).apply()
             val lastNtfTs = prefs.getLong(CallMonitorService.KEY_LAST_NTF_TS, System.currentTimeMillis() - 90000L)
             val url = URL("${CallMonitorService.FIRESTORE_BASE}:runQuery")

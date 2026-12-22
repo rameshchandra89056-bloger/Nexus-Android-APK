@@ -324,16 +324,8 @@ class MainActivity : AppCompatActivity() {
             }
         } catch (_: Exception) {}
         CallMonitorService.onAppForegrounded(applicationContext)
-        // v1.8.5: Auto-arm CallMonitorService cleanly while app IS in foreground (Android 14/15/16 FGS safe!)
-        try {
-            val savedU = getSharedPreferences(CallMonitorService.PREFS_NAME, MODE_PRIVATE)
-                .getString(CallMonitorService.KEY_USERNAME, "") ?: ""
-            val notifOk = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-                ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-            if (savedU.isNotBlank() && notifOk && CallMonitorService.activeInstance == null) {
-                CallMonitorService.startForUser(applicationContext, savedU)
-            }
-        } catch (_: Exception) {}
+        // v1.9.61: Clean old Eco Sync channel & stop any leftover background service (Zero Active apps warning!)
+        try { CallMonitorService.ensureChannels(applicationContext) } catch (_: Exception) {}
         // v1.7.0: Instantly flush & sync DM/Group messages when returning to Nexus App!
         webView.postDelayed({
             try { webView.evaluateJavascript("window.__nxForceInstantSync && window.__nxForceInstantSync();", null) } catch (_: Exception) {}
@@ -914,13 +906,6 @@ class MainActivity : AppCompatActivity() {
             val clean = username.trim().lowercase()
             if (clean.isNotEmpty() && clean != "member") {
                 CallMonitorService.startForUser(applicationContext, clean)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                    ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                ) {
-                    runOnUiThread {
-                        try { runtimePermsLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS)) } catch (_: Exception) {}
-                    }
-                }
             }
         }
 
@@ -972,6 +957,10 @@ class MainActivity : AppCompatActivity() {
                     .setAutoCancel(true)
                     .setContentIntent(pi)
                     .build()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                    runOnUiThread { try { runtimePermsLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS)) } catch (_: Exception) {} }
+                    return
+                }
                 val uniqId = CallMonitorService.NOTIF_DM_ID + ((System.currentTimeMillis() and 0x3FF).toInt())
                 nm.notify(uniqId, notif)
             } catch (_: Exception) {}
