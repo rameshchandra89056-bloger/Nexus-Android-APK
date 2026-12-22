@@ -76,9 +76,22 @@ class CallMonitorService : Service() {
         fun getNexusLargeIcon(ctx: Context): Bitmap? {
             cachedLargeIcon?.let { if (!it.isRecycled) return it }
             return try {
-                val bmp = BitmapFactory.decodeResource(ctx.resources, R.mipmap.ic_launcher)
-                cachedLargeIcon = bmp
-                bmp
+                // v1.9.59 CRITICAL ANDROID 8-16 FIX: Adaptive mipmap XML returns null from decodeResource -> render drawable cleanly to 192x192 Bitmap!
+                val rawBmp = BitmapFactory.decodeResource(ctx.resources, R.mipmap.ic_launcher)
+                if (rawBmp != null) {
+                    cachedLargeIcon = rawBmp
+                    return rawBmp
+                }
+                val dr = androidx.core.content.ContextCompat.getDrawable(ctx, R.mipmap.ic_launcher)
+                    ?: androidx.core.content.ContextCompat.getDrawable(ctx, R.drawable.ic_launcher_foreground)
+                    ?: return null
+                val sz = 192
+                val outBmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
+                val canvas = android.graphics.Canvas(outBmp)
+                dr.setBounds(0, 0, sz, sz)
+                dr.draw(canvas)
+                cachedLargeIcon = outBmp
+                outBmp
             } catch (_: Exception) { null }
         }
 

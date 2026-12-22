@@ -833,7 +833,7 @@ class MainActivity : AppCompatActivity() {
         fun isNativeApp(): Boolean = true
 
         @JavascriptInterface
-        fun getAppVersion(): String = "1.9.58"
+        fun getAppVersion(): String = "1.9.59"
 
         @JavascriptInterface
         fun areNotificationsEnabled(): Boolean {
@@ -965,7 +965,8 @@ class MainActivity : AppCompatActivity() {
                     .setAutoCancel(true)
                     .setContentIntent(pi)
                     .build()
-                nm.notify(CallMonitorService.NOTIF_DM_ID + ((title.hashCode() and 0x7F)), notif)
+                val uniqId = CallMonitorService.NOTIF_DM_ID + ((System.currentTimeMillis() and 0x3FF).toInt())
+                nm.notify(uniqId, notif)
             } catch (_: Exception) {}
         }
 
