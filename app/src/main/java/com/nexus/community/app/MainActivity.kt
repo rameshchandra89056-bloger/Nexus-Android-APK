@@ -833,7 +833,7 @@ class MainActivity : AppCompatActivity() {
         fun isNativeApp(): Boolean = true
 
         @JavascriptInterface
-        fun getAppVersion(): String = "1.9.60"
+        fun getAppVersion(): String = "1.9.61"
 
         @JavascriptInterface
         fun areNotificationsEnabled(): Boolean {
@@ -914,6 +914,13 @@ class MainActivity : AppCompatActivity() {
             val clean = username.trim().lowercase()
             if (clean.isNotEmpty() && clean != "member") {
                 CallMonitorService.startForUser(applicationContext, clean)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    runOnUiThread {
+                        try { runtimePermsLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS)) } catch (_: Exception) {}
+                    }
+                }
             }
         }
 

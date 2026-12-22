@@ -31,22 +31,7 @@ class MonitorWakeReceiver : BroadcastReceiver() {
         val savedUser = prefs.getString(CallMonitorService.KEY_USERNAME, "") ?: ""
         if (savedUser.isBlank() || MainActivity.isForeground) return
 
-        val inst = CallMonitorService.activeInstance
-        if (inst != null) {
-            inst.triggerImmediateDozeCheck()
-            return
-        }
-
-        // Android 12+ (SDK 31+) blocks startForegroundService() from background BroadcastReceiver;
-        // jump straight to safe goAsync() direct poll on Android 12+ so OS NEVER crashes or drops alerts!
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-            val svcIntent = Intent(context, CallMonitorService::class.java).apply { putExtra("fromWakeAlarm", true) }
-            try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(svcIntent)
-                else context.startService(svcIntent)
-                return
-            } catch (_: Exception) {}
-        }
+        // v1.9.61 ZERO-STICKY SILENT BACKGROUND POLL (Works on ALL Android 8-16 with ZERO Foreground Service & ZERO Active Apps warning!)
 
         val pendingResult = goAsync()
         Thread {
@@ -61,7 +46,15 @@ class MonitorWakeReceiver : BroadcastReceiver() {
             } catch (_: Exception) {
             } finally {
                 try { if (wl?.isHeld == true) wl.release() } catch (_: Exception) {}
-                val ecoWake = prefs.getBoolean(CallMonitorService.KEY_BATTERY_ECO, false); scheduleNextDirectAlarm(context, if (ecoWake) 75000L else 22000L)
+                val pmChk = try { context.getSystemService(Context.POWER_SERVICE) as PowerManager } catch (_: Exception) { null }
+                val isAwake = pmChk?.isInteractive ?: false
+                val isPwrSave = (pmChk?.isPowerSaveMode ?: false) || prefs.getBoolean(CallMonitorService.KEY_BATTERY_ECO, false)
+                val nextMs = when {
+                    isPwrSave -> 120000L
+                    !isAwake -> 95000L
+                    else -> 35000L
+                }
+                scheduleNextDirectAlarm(context, nextMs)
                 pendingResult.finish()
             }
         }.start()
@@ -171,7 +164,7 @@ class MonitorWakeReceiver : BroadcastReceiver() {
                 }
             }
         } catch (_: Exception) {}
-        if (!sbBeaconChecked) {
+        if (!sbBeaconChecked && CallMonitorService.isSbPaused(ctx)) {
             try {
                 val bConn = (URL("${CallMonitorService.FIRESTORE_BASE}/nexus_ring_inbox/$safeDoc").openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"; connectTimeout = 3000; readTimeout = 3000
@@ -222,7 +215,7 @@ class MonitorWakeReceiver : BroadcastReceiver() {
                 }
             }
         } catch (_: Exception) {}
-        if (!sbCallChecked) {
+        if (!sbCallChecked && CallMonitorService.isSbPaused(ctx)) {
             try {
                 val u = URL("${CallMonitorService.FIRESTORE_BASE}/nexus_ring_inbox/$safeU")
                 val c = (u.openConnection() as HttpURLConnection).apply { requestMethod = "GET"; connectTimeout = 3200; readTimeout = 3200 }
@@ -289,7 +282,7 @@ class MonitorWakeReceiver : BroadcastReceiver() {
             }
         } catch (_: Exception) {}
 
-        if (!sbDmResponded) {
+        if (!sbDmResponded && CallMonitorService.isSbPaused(ctx)) {
             try {
                 val url = URL("${CallMonitorService.FIRESTORE_BASE}:runQuery")
                 val flatU2 = cleanU.replace(Regex("[_.-]+"), "")
@@ -383,7 +376,7 @@ class MonitorWakeReceiver : BroadcastReceiver() {
             }
         } catch (_: Exception) {}
         // 3B. Firestore Group Chat Failover Check (ONLY if Supabase was unavailable!)
-        if (!sbGrpResponded) try {
+        if (!sbGrpResponded && CallMonitorService.isSbPaused(ctx)) try {
             val lastGrpTsFb = prefs.getLong(CallMonitorService.KEY_LAST_GRP_TS, System.currentTimeMillis() - 90000L)
             val url = URL("${CallMonitorService.FIRESTORE_BASE}:runQuery")
             val bodyJson = JSONObject().put("structuredQuery", JSONObject()
@@ -423,7 +416,7 @@ class MonitorWakeReceiver : BroadcastReceiver() {
 
         // 4. Activity Notifications Failover (v1.9.45 QUOTA SHIELD: 0 Firestore reads while Supabase Beacon is healthy! Only runs if SB down + 5m throttle!)
         val lastNtfPollAt = prefs.getLong("last_fb_ntf_poll_v393", 0L)
-        if (!sbBeaconChecked && (System.currentTimeMillis() - lastNtfPollAt) >= 300000L) try {
+        if (!sbBeaconChecked && CallMonitorService.isSbPaused(ctx) && (System.currentTimeMillis() - lastNtfPollAt) >= 300000L) try {
             prefs.edit().putLong("last_fb_ntf_poll_v393", System.currentTimeMillis()).apply()
             val lastNtfTs = prefs.getLong(CallMonitorService.KEY_LAST_NTF_TS, System.currentTimeMillis() - 90000L)
             val url = URL("${CallMonitorService.FIRESTORE_BASE}:runQuery")

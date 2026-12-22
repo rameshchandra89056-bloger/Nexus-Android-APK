@@ -44,7 +44,7 @@ class CallMonitorService : Service() {
     companion object {
         const val CHANNEL_BG = "nexus_bg_service"
         const val CHANNEL_CALL = "nexus_incoming_call_v140"
-        const val CHANNEL_DM = "nexus_dm_alerts_v1928"
+        const val CHANNEL_DM = "nexus_dm_alerts_v1961"
         const val ACTION_DOZE_HEARTBEAT = "com.nexus.community.app.ACTION_DOZE_HEARTBEAT"
         const val ACTION_RESTART_MONITOR = "com.nexus.community.app.ACTION_RESTART_MONITOR"
         const val NOTIF_BG_ID = 1001
@@ -119,17 +119,17 @@ class CallMonitorService : Service() {
                 ed.remove(KEY_LAST_DM_TS).remove(KEY_LAST_GRP_TS).remove(KEY_LAST_NTF_TS).remove(KEY_LAST_POST_TS).remove(KEY_LAST_BEACON_TS)
             }
             ed.apply()
-            // Smart Eco keeps service alive at low battery cost so lock-screen alerts always arrive
-            scheduleFailsafeWakeAlarm(ctx, 22000L)
-            val intent = Intent(ctx, CallMonitorService::class.java)
+            // v1.9.61 BIG-APP ZERO-STICKY ARCHITECTURE:
+            // NEVER run permanent Foreground Service (eliminates "Nexus Eco Sync" sticky notification & "Active apps" battery drain!)
+            // Instead, ensure heads-up channel, clear any old sticky service, and arm silent AlarmManager wake!
+            ensureChannels(ctx)
             try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    ctx.startForegroundService(intent)
-                } else {
-                    ctx.startService(intent)
-                }
-            } catch (_: Exception) {
-                scheduleFailsafeWakeAlarm(ctx, 18000L)
+                val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                nm.cancel(NOTIF_BG_ID)
+                ctx.stopService(Intent(ctx, CallMonitorService::class.java))
+            } catch (_: Exception) {}
+            if (!MainActivity.isForeground) {
+                scheduleFailsafeWakeAlarm(ctx, 30000L)
             }
         }
 
@@ -142,6 +142,15 @@ class CallMonitorService : Service() {
 
         fun onAppForegrounded(ctx: Context) {
             activeInstance?.pauseLoopWhileForeground()
+            try {
+                val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                nm.cancel(NOTIF_BG_ID)
+                ctx.stopService(Intent(ctx, CallMonitorService::class.java))
+                val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+                val i = Intent(ctx, MonitorWakeReceiver::class.java).apply { action = ACTION_DOZE_HEARTBEAT }
+                val pi = PendingIntent.getBroadcast(ctx, 7101, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                am.cancel(pi)
+            } catch (_: Exception) {}
         }
 
         fun scheduleFailsafeWakeAlarm(ctx: Context, delayMs: Long) {
@@ -162,14 +171,8 @@ class CallMonitorService : Service() {
             val prefs = ctx.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
             val u = prefs.getString(KEY_USERNAME, "") ?: ""
             if (u.isBlank()) return
-            // v1.8.5 FAILSAFE: ALWAYS arm MonitorWakeReceiver alarm so Android 14/15/16 FGS blocks can NEVER silence alerts!
-            scheduleFailsafeWakeAlarm(ctx, 18000L)
-            val inst = activeInstance
-            if (inst != null) {
-                inst.rescheduleNextCheck(2500L)
-            } else {
-                startForUser(ctx, u)
-            }
+            // v1.9.61 SILENT ZERO-BATTERY BACKGROUND CHECK: No Foreground Service, just lightweight AlarmManager check!
+            scheduleFailsafeWakeAlarm(ctx, 25000L)
         }
 
         fun stopAll(ctx: Context) {
@@ -196,11 +199,9 @@ class CallMonitorService : Service() {
         fun ensureChannels(ctx: Context) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                val bgCh = NotificationChannel(CHANNEL_BG, "Nexus Eco Background Sync", NotificationManager.IMPORTANCE_MIN).apply {
-                    setShowBadge(false)
-                    setSound(null, null)
-                }
-                nm.createNotificationChannel(bgCh)
+                try { nm.deleteNotificationChannel(CHANNEL_BG) } catch (_: Exception) {}
+                try { nm.deleteNotificationChannel("nexus_dm_alerts_v1928") } catch (_: Exception) {}
+                try { nm.cancel(NOTIF_BG_ID) } catch (_: Exception) {}
 
                 val dmCh = NotificationChannel(CHANNEL_DM, "Nexus Messages & Alerts", NotificationManager.IMPORTANCE_HIGH).apply {
                     enableVibration(true)
@@ -265,7 +266,11 @@ class CallMonitorService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // Service stays alive in Eco Mode with slower poll cadence so lock-screen notifications never die
+        // v1.9.61: Never run sticky foreground service — hand off silently to AlarmManager MonitorWakeReceiver & stop!
+        scheduleFailsafeWakeAlarm(applicationContext, 30000L)
+        try { stopSelf() } catch (_: Exception) {}
+        return START_NOT_STICKY
+        @Suppress("UNREACHABLE_CODE")
         val bgNotif = buildSilentServiceNotification()
         var fgsOk = false
         try {
