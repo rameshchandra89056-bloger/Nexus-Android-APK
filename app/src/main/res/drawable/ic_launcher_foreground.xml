@@ -4,21 +4,34 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Official Nexus Geometric N centered inside Android 66dp Adaptive Safe Zone -->
+    <!-- Official Nexus Rounded Obsidian Tile + Rim inside 66dp Adaptive Safe Zone -->
+    <path
+        android:fillColor="#0F172A"
+        android:pathData="M31,20 H77 C83.1,20 88,24.9 88,31 V77 C88,83.1 83.1,88 77,88 H31 C24.9,88 20,83.1 20,77 V31 C20,24.9 24.9,20 31,20 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#06B6D4"
+        android:strokeWidth="2.6"
+        android:pathData="M31,21.5 H77 C82.2,21.5 86.5,25.8 86.5,31 V77 C86.5,82.2 82.2,86.5 77,86.5 H31 C25.8,86.5 21.5,82.2 21.5,77 V31 C21.5,25.8 25.8,21.5 31,21.5 Z" />
+    <!-- Subtle Gloss Highlight -->
+    <path
+        android:fillColor="#1EFFFFFF"
+        android:pathData="M31,23 H77 C81.4,23 85,26.6 85,31 V43 C66,49 42,49 23,43 V31 C23,26.6 26.6,23 31,23 Z" />
+    <!-- Official Nexus Geometric N -->
     <path
         android:fillColor="#34D399"
-        android:pathData="M34,74 L34,34 L44,34 L44,74 Z" />
+        android:pathData="M34,74 L34,34 L43.5,34 L43.5,74 Z" />
     <path
         android:fillColor="#2563EB"
-        android:pathData="M64,74 L64,34 L74,34 L74,74 Z" />
+        android:pathData="M64.5,74 L64.5,34 L74,34 L74,74 Z" />
     <path
-        android:fillColor="#06B6D4"
-        android:pathData="M34,34 L44.5,34 L74,74 L63.5,74 Z" />
+        android:fillColor="#22D3EE"
+        android:pathData="M34,34 L44,34 L74,74 L64,74 Z" />
     <!-- Official Nexus Emerald Live Dot -->
     <path
         android:fillColor="#090F1D"
-        android:pathData="M77,23 A6.5,6.5 0 1,0 77,36 A6.5,6.5 0 1,0 77,23 Z" />
+        android:pathData="M76.5,25 A5.5,5.5 0 1,0 76.5,36 A5.5,5.5 0 1,0 76.5,25 Z" />
     <path
         android:fillColor="#10B981"
-        android:pathData="M77,24.8 A4.7,4.7 0 1,0 77,34.2 A4.7,4.7 0 1,0 77,24.8 Z" />
+        android:pathData="M76.5,26.5 A4,4 0 1,0 76.5,34.5 A4,4 0 1,0 76.5,26.5 Z" />
 </vector>
