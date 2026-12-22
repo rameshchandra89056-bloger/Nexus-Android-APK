@@ -186,7 +186,8 @@ class CallMonitorService : Service() {
         fun ensureChannels(ctx: Context) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                // v1.9.61: Permanently remove old silent Eco Sync background notification channels!
+                // v1.9.62: Cancel any lingering Eco Sync notification ID & permanently delete silent BG channels!
+                try { nm.cancel(NOTIF_BG_ID) } catch (_: Exception) {}
                 try { nm.deleteNotificationChannel(CHANNEL_BG) } catch (_: Exception) {}
                 try { nm.deleteNotificationChannel("nexus_eco_sync") } catch (_: Exception) {}
                 try { nm.deleteNotificationChannel("nexus_sync_bg") } catch (_: Exception) {}
@@ -1062,21 +1063,7 @@ class CallMonitorService : Service() {
         try { startActivity(fullIntent) } catch (_: Exception) {}
     }
 
-    private fun buildSilentServiceNotification(): Notification {
-        val openIntent = Intent(this, MainActivity::class.java)
-        val pi = PendingIntent.getActivity(this, 0, openIntent, PendingIntent.FLAG_IMMUTABLE)
-        return NotificationCompat.Builder(this, CHANNEL_BG)
-            .setSmallIcon(R.drawable.ic_stat_nexus)
-            .setLargeIcon(getNexusLargeIcon(this))
-            .setColor(android.graphics.Color.parseColor("#10B981"))
-            .setContentTitle("Nexus Eco Sync")
-            .setContentText("Low-battery mode • Lock-screen calls & DM alerts ready")
-            .setPriority(NotificationCompat.PRIORITY_MIN)
-            .setSilent(true)
-            .setOngoing(true)
-            .setContentIntent(pi)
-            .build()
-    }
+    // v1.9.62: buildSilentServiceNotification ("Nexus Eco Sync") permanently removed!
 
     private fun createChannels() {
         ensureChannels(this)
