@@ -45,23 +45,16 @@ class MonitorWakeReceiver : BroadcastReceiver() {
 
         // v1.9.61: Always use lightweight goAsync() check without starting any persistent Foreground Service!
 
+        // v1.9.65 ZERO-WAKELOCK / ZERO-ALARM-LOOP: Cancel any legacy alarm and hand off cleanly to OS-managed JobScheduler!
+        CallMonitorService.cancelLegacyWakeAlarm(context)
         val pendingResult = goAsync()
         Thread {
-            var wl: PowerManager.WakeLock? = null
             try {
-                val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
-                wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "nexus:wake_poll").apply {
-                    setReferenceCounted(false)
-                    acquire(18000L)
-                }
                 directCheckAllAlerts(context, savedUser)
             } catch (_: Exception) {
             } finally {
-                try { if (wl?.isHeld == true) wl.release() } catch (_: Exception) {}
                 val ecoWake = prefs.getBoolean(CallMonitorService.KEY_BATTERY_ECO, false)
-                val nextMs = if (ecoWake) 95000L else 40000L
-                scheduleNextDirectAlarm(context, nextMs)
-                NexusAlertJobService.scheduleNext(context, nextMs)
+                NexusAlertJobService.scheduleNext(context, if (ecoWake) 300000L else 120000L)
                 pendingResult.finish()
             }
         }.start()
@@ -80,18 +73,19 @@ class MonitorWakeReceiver : BroadcastReceiver() {
 
     private fun sbGetWithProxy(ctx: Context, qPath: String): String {
         if (CallMonitorService.isSbPaused(ctx)) return ""
-        for (base in arrayOf(CallMonitorService.SB_PROXY_BASE, CallMonitorService.SB_DIRECT_BASE)) {
+        // v1.9.65 SLOW-4G RELIABILITY FIX: Direct Supabase FIRST (0 Vercel cold-start) + 8.5s read timeout (fixes dropped alerts on 1-20 KB/s 4G!)
+        for (base in arrayOf(CallMonitorService.SB_DIRECT_BASE, CallMonitorService.SB_PROXY_BASE)) {
             try {
                 val c = (URL("$base$qPath").openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
                     setRequestProperty("apikey", CallMonitorService.SB_PUB_KEY)
                     setRequestProperty("Authorization", "Bearer ${CallMonitorService.SB_PUB_KEY}")
-                    connectTimeout = 2800; readTimeout = 2800
+                    connectTimeout = 6000; readTimeout = 8500
                 }
                 try {
                     val code = c.responseCode
-                    if (code == 402 || code == 403 || code == 429 || code == 503 || code == 544) {
-                        CallMonitorService.markSbPaused(ctx)
+                    if (code == 402 || code == 429) {
+                        CallMonitorService.markSbPaused(ctx, 180000L)
                         return ""
                     }
                     if (code in 200..299) {
@@ -249,12 +243,12 @@ class MonitorWakeReceiver : BroadcastReceiver() {
         prefs.edit().putLong("nx_wake_cycle_cnt", wakeCycle).apply()
 
         // 2. 1:1 DM Check (Supabase EVERY wakeup = 0 Firestore reads; Firestore fallback ONLY if Supabase failed!)
-        val lastDmTs = prefs.getLong(CallMonitorService.KEY_LAST_DM_TS, System.currentTimeMillis() - 90000L)
+        val lastDmTs = prefs.getLong(CallMonitorService.KEY_LAST_DM_TS, System.currentTimeMillis() - 900000L)
         var sbDmResponded = false
         try {
             val flatU = cleanU.replace(Regex("[_.-]+"), "")
             val toFilter = if (flatU.isNotEmpty() && flatU != cleanU) "to_user=in.($safeU,${URLEncoder.encode(flatU, "UTF-8")})" else "to_user=eq.$safeU"
-            val body = sbGetWithProxy(ctx, "/nexus_dms?select=created_at,from_user,payload&$toFilter&created_at=gt.$lastDmTs&order=created_at.desc&limit=3")
+            val body = sbGetWithProxy(ctx, "/nexus_dms?select=created_at,from_user,payload&$toFilter&created_at=gt.$lastDmTs&order=created_at.desc&limit=6")
             if (body.isNotBlank()) {
                 sbDmResponded = true
                 val arr = JSONArray(body)
@@ -349,8 +343,8 @@ class MonitorWakeReceiver : BroadcastReceiver() {
         // 3. Group Chat Check (Single-Active Cloud: Supabase Proxy -> Firestore ONLY if SB failed!)
         var sbGrpResponded = false
         try {
-            val lastGrpTs = prefs.getLong(CallMonitorService.KEY_LAST_GRP_TS, System.currentTimeMillis() - 90000L)
-            val body = sbGetWithProxy(ctx, "/nexus_group_msgs?select=created_at,room_id,payload&room_id=not.in.(__nexus_follows__,__nexus_presence__,__nexus_official_stories__,__nexus_user_stories__)&created_at=gt.$lastGrpTs&order=created_at.desc&limit=3")
+            val lastGrpTs = prefs.getLong(CallMonitorService.KEY_LAST_GRP_TS, System.currentTimeMillis() - 600000L)
+            val body = sbGetWithProxy(ctx, "/nexus_group_msgs?select=created_at,room_id,payload&room_id=not.in.(__nexus_follows__,__nexus_presence__,__nexus_official_stories__,__nexus_user_stories__)&created_at=gt.$lastGrpTs&order=created_at.desc&limit=5")
             if (body.isNotBlank()) {
                 sbGrpResponded = true
                 val arr = JSONArray(body)

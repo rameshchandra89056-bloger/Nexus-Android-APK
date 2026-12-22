@@ -103,7 +103,7 @@ class CallMonitorService : Service() {
             return false
         }
 
-        fun markSbPaused(ctx: Context, durationMs: Long = 1800000L) {
+        fun markSbPaused(ctx: Context, durationMs: Long = 180000L) {
             val until = System.currentTimeMillis() + durationMs
             sbQuotaPausedUntilMs = until
             ctx.getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit().putLong(KEY_SB_PAUSED_UNTIL, until).apply()
@@ -118,13 +118,17 @@ class CallMonitorService : Service() {
             if (prevU.isNotEmpty() && prevU != clean) {
                 ed.remove(KEY_LAST_DM_TS).remove(KEY_LAST_GRP_TS).remove(KEY_LAST_NTF_TS).remove(KEY_LAST_POST_TS).remove(KEY_LAST_BEACON_TS)
             }
+            val nowInit = System.currentTimeMillis()
+            if (!prefs.contains(KEY_LAST_DM_TS) || prevU != clean) ed.putLong(KEY_LAST_DM_TS, nowInit - 600000L)
+            if (!prefs.contains(KEY_LAST_GRP_TS) || prevU != clean) ed.putLong(KEY_LAST_GRP_TS, nowInit - 600000L)
+            if (!prefs.contains(KEY_LAST_BEACON_TS) || prevU != clean) ed.putLong(KEY_LAST_BEACON_TS, nowInit - 600000L)
             ed.apply()
-            // v1.9.63 SWIPE-PROOF ZERO-FGS MODE: Zero permanent "Nexus Eco Sync", Zero "Active apps" warning, 100% swipe-closed JobScheduler alerts!
+            // v1.9.65 ZERO-BATTERY-DRAIN MODE: Cancel all legacy 40s alarms & FGS -> Use ONLY OS-batched JobScheduler!
             ensureChannels(ctx)
+            cancelLegacyWakeAlarm(ctx)
             try { ctx.stopService(Intent(ctx, CallMonitorService::class.java)) } catch (_: Exception) {}
-            NexusAlertJobService.scheduleNext(ctx, 30000L)
             if (!MainActivity.isForeground) {
-                scheduleFailsafeWakeAlarm(ctx, 35000L)
+                NexusAlertJobService.scheduleNext(ctx, 90000L)
             }
         }
 
@@ -138,30 +142,33 @@ class CallMonitorService : Service() {
         fun onAppForegrounded(ctx: Context) {
             activeInstance?.pauseLoopWhileForeground()
             ensureChannels(ctx)
+            cancelLegacyWakeAlarm(ctx)
+            NexusAlertJobService.cancel(ctx)
             try { ctx.stopService(Intent(ctx, CallMonitorService::class.java)) } catch (_: Exception) {}
         }
 
-        fun scheduleFailsafeWakeAlarm(ctx: Context, delayMs: Long) {
+        fun cancelLegacyWakeAlarm(ctx: Context) {
             try {
                 val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
                 val i = Intent(ctx, MonitorWakeReceiver::class.java).apply { action = ACTION_DOZE_HEARTBEAT }
-                val pi = PendingIntent.getBroadcast(ctx, 7101, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-                val triggerAt = SystemClock.elapsedRealtime() + delayMs.coerceAtLeast(15000L)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
-                } else {
-                    am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
-                }
+                val pi = PendingIntent.getBroadcast(ctx, 7101, i, PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE)
+                if (pi != null) { am.cancel(pi); pi.cancel() }
             } catch (_: Exception) {}
+        }
+
+        fun scheduleFailsafeWakeAlarm(ctx: Context, delayMs: Long) {
+            // v1.9.65 ZERO-BATTERY-DRAIN: Permanently disabled 40s AlarmManager wake loop (cancel any legacy alarm instead!)
+            cancelLegacyWakeAlarm(ctx)
         }
 
         fun onAppBackgrounded(ctx: Context) {
             val prefs = ctx.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
             val u = prefs.getString(KEY_USERNAME, "") ?: ""
             if (u.isBlank()) return
-            // v1.9.63: Schedule Swipe-Proof JobScheduler + AlarmManager backup (Zero FGS, zero Active apps warning!)
-            NexusAlertJobService.scheduleNext(ctx, 25000L)
-            scheduleFailsafeWakeAlarm(ctx, 35000L)
+            // v1.9.65 ZERO-BATTERY-DRAIN: Schedule ONLY OS-managed Doze-friendly JobScheduler (Zero WakeLock, Zero Alarm loop, Zero FGS!)
+            cancelLegacyWakeAlarm(ctx)
+            val eco = prefs.getBoolean(KEY_BATTERY_ECO, false)
+            NexusAlertJobService.scheduleNext(ctx, if (eco) 240000L else 90000L)
         }
 
         fun stopAll(ctx: Context) {

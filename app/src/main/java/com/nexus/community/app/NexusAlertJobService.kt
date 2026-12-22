@@ -19,7 +19,7 @@ class NexusAlertJobService : JobService() {
     companion object {
         private const val JOB_ID = 7963
 
-        fun scheduleNext(ctx: Context, delayMs: Long = 35000L) {
+        fun scheduleNext(ctx: Context, delayMs: Long = 120000L) {
             try {
                 val prefs = ctx.getSharedPreferences(CallMonitorService.PREFS_NAME, Context.MODE_PRIVATE)
                 val savedUser = prefs.getString(CallMonitorService.KEY_USERNAME, "") ?: ""
@@ -28,17 +28,14 @@ class NexusAlertJobService : JobService() {
                     return
                 }
                 val js = ctx.getSystemService(Context.JOB_SCHEDULER_SERVICE) as? JobScheduler ?: return
-                val minDelay = delayMs.coerceAtLeast(20000L)
-                val maxDelay = (minDelay + 55000L).coerceAtLeast(75000L)
+                val minDelay = delayMs.coerceAtLeast(60000L)
+                val maxDelay = (minDelay + 90000L).coerceAtLeast(150000L)
                 val comp = ComponentName(ctx.applicationContext, NexusAlertJobService::class.java)
                 val b = JobInfo.Builder(JOB_ID, comp)
                     .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                     .setMinimumLatency(minDelay)
                     .setOverrideDeadline(maxDelay)
                     .setPersisted(true)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    b.setRequiresBatteryNotLow(false)
-                }
                 js.schedule(b.build())
             } catch (_: Exception) {}
         }
@@ -66,8 +63,6 @@ class NexusAlertJobService : JobService() {
             return false
         }
         if (MainActivity.isForeground) {
-            val eco = prefs.getBoolean(CallMonitorService.KEY_BATTERY_ECO, false)
-            scheduleNext(appCtx, if (eco) 90000L else 45000L)
             jobFinished(params, false)
             return false
         }
@@ -78,11 +73,16 @@ class NexusAlertJobService : JobService() {
             } catch (_: Exception) {
             } finally {
                 val eco = prefs.getBoolean(CallMonitorService.KEY_BATTERY_ECO, false)
-                val nextDelay = if (eco) 90000L else 35000L
-                // v1.9.64 OEM FIX: Finish active job FIRST so Realme/ColorOS/MIUI JobScheduler never drops the same-ID reschedule!
+                val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+                val screenOn = try { pm?.isInteractive == true } catch (_: Exception) { false }
+                // v1.9.65 ULTRA-LOW-BATTERY CADENCE: 2 min when phone active, 5 min when screen locked / Eco (Zero WakeLock, Zero AlarmManager!)
+                val nextDelay = when {
+                    eco -> 300000L
+                    screenOn -> 120000L
+                    else -> 240000L
+                }
                 try { jobFinished(params, false) } catch (_: Exception) {}
                 scheduleNext(appCtx, nextDelay)
-                CallMonitorService.scheduleFailsafeWakeAlarm(appCtx, nextDelay + 15000L)
             }
         }.also { it.start() }
         return true

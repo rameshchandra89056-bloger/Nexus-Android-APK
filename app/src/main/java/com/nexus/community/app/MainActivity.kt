@@ -128,6 +128,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO)
         super.onCreate(savedInstanceState)
+        try { CallMonitorService.ensureChannels(applicationContext); CallMonitorService.cancelLegacyWakeAlarm(applicationContext) } catch (_: Exception) {}
 
         val savedTheme = getSharedPreferences(CallMonitorService.PREFS_NAME, MODE_PRIVATE)
             .getString("app_theme_mode", "light") ?: "light"

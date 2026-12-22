@@ -15,8 +15,8 @@ class BootReceiver : BroadcastReceiver() {
             val prefs = context.getSharedPreferences(CallMonitorService.PREFS_NAME, Context.MODE_PRIVATE)
             val savedUser = prefs.getString(CallMonitorService.KEY_USERNAME, "") ?: ""
             if (savedUser.isNotBlank()) {
-                NexusAlertJobService.scheduleNext(context, 25000L)
-                CallMonitorService.scheduleFailsafeWakeAlarm(context, 40000L)
+                CallMonitorService.cancelLegacyWakeAlarm(context)
+                NexusAlertJobService.scheduleNext(context, 120000L)
             }
         }
     }
