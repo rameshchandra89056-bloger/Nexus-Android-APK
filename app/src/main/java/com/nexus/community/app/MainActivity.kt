@@ -418,7 +418,12 @@ class MainActivity : AppCompatActivity() {
                     "challengers-live.github.io",
                     "supabase.co",
                     "firebaseapp.com",
-                    "googleapis.com"
+                    "googleapis.com",
+                    "cloudinary.com",
+                    "youtube.com",
+                    "youtu.be",
+                    "youtube-nocookie.com",
+                    "workers.dev"
                 )
                 if (isApkDownloadUrl(uri.toString())) {
                     triggerExternalApkDownload(uri.toString())
@@ -427,13 +432,16 @@ class MainActivity : AppCompatActivity() {
                 if (uri.scheme == "https" && inAppHosts.any { host == it || host.endsWith(".$it") }) {
                     return false
                 }
-                if (uri.scheme == "tel" || uri.scheme == "mailto" || uri.scheme == "whatsapp" || uri.scheme == "https" || uri.scheme == "http") {
+                // v1.9.68 ZERO-HIJACK GUARD: NEVER open Chrome/YouTube/other apps on automatic background redirects!
+                val userTappedMain = request?.isForMainFrame == true && request.hasGesture()
+                if (userTappedMain && (uri.scheme == "tel" || uri.scheme == "mailto" || uri.scheme == "whatsapp" || uri.scheme == "https" || uri.scheme == "http")) {
                     try {
                         startActivity(Intent(Intent.ACTION_VIEW, uri))
                         return true
                     } catch (_: Exception) {
                     }
                 }
+                if (!userTappedMain) return true
                 return false
             }
 
