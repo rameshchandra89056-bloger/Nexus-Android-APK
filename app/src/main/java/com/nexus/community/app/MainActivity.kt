@@ -12,6 +12,10 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -77,6 +81,7 @@ class MainActivity : AppCompatActivity() {
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var pendingWebRtcPermission: PermissionRequest? = null
+    private var callAudioFocusReq: AudioFocusRequest? = null
 
     private val fileChooserLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -1005,11 +1010,19 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun stopIncomingCall() {
+            runOnUiThread { applyCallAudioMode(false, false) }
             CallMonitorService.cancelIncomingNotification(applicationContext)
             IncomingCallActivity.currentInstance?.let { act ->
                 act.runOnUiThread { act.finish() }
             }
         }
+        @JavascriptInterface
+        fun setCallAudioMode(active: Boolean, speakerOn: Boolean) {
+            runOnUiThread {
+                applyCallAudioMode(active, speakerOn)
+            }
+        }
+
 
         @JavascriptInterface
         fun saveDataUrl(dataUrl: String, fileName: String) {
@@ -1156,8 +1169,53 @@ class MainActivity : AppCompatActivity() {
         super.onStop()
     }
 
+    @Suppress("DEPRECATION")
+    private fun applyCallAudioMode(active: Boolean, speakerOn: Boolean) {
+        try {
+            val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            if (active) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val attrs = AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                    val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+                        .setAudioAttributes(attrs)
+                        .setWillPauseWhenDucked(false)
+                        .build()
+                    callAudioFocusReq = req
+                    am.requestAudioFocus(req)
+                } else {
+                    am.requestAudioFocus(null, AudioManager.STREAM_VOICE_CALL, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                }
+                am.mode = AudioManager.MODE_IN_COMMUNICATION
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val targetType = if (speakerOn) AudioDeviceInfo.TYPE_BUILTIN_SPEAKER else AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
+                    val dev = am.availableCommunicationDevices.firstOrNull { it.type == targetType }
+                    if (dev != null) am.setCommunicationDevice(dev)
+                    else am.isSpeakerphoneOn = speakerOn
+                } else {
+                    am.isSpeakerphoneOn = speakerOn
+                }
+            } else {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    try { am.clearCommunicationDevice() } catch (_: Exception) {}
+                }
+                am.isSpeakerphoneOn = false
+                am.mode = AudioManager.MODE_NORMAL
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    callAudioFocusReq?.let { try { am.abandonAudioFocusRequest(it) } catch (_: Exception) {} }
+                    callAudioFocusReq = null
+                } else {
+                    try { am.abandonAudioFocus(null) } catch (_: Exception) {}
+                }
+            }
+        } catch (_: Exception) {}
+    }
+
     override fun onDestroy() {
         isForeground = false
+        try { applyCallAudioMode(false, false) } catch (_: Exception) {}
         try { CallMonitorService.onAppBackgrounded(applicationContext) } catch (_: Exception) {}
         try {
             if (customView != null) exitFullscreenVideo()
