@@ -132,15 +132,25 @@ class NexusFcmService : FirebaseMessagingService() {
         } catch (_: Exception) {}
 
         if (type == "call") {
+            val km = ctx.getSystemService(Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager
+            val isLocked = try { km?.isKeyguardLocked == true } catch (_: Exception) { false }
+            if (MainActivity.isForeground && !isLocked) return
             val callDocId = (data["callDocId"] ?: Regex("nx_call_accept=([^&]+)").find(rawUrl)?.groupValues?.getOrNull(1)?.let {
                 try { java.net.URLDecoder.decode(it, "UTF-8") } catch (_: Exception) { it }
             } ?: "fcm_call_$nowTs").ifBlank { "fcm_call_$nowTs" }
             if (callDocId == CallMonitorService.lastAlertedCallId) return
             CallMonitorService.lastAlertedCallId = callDocId
             val caller = (data["caller"] ?: fromUser).ifBlank { "friend" }
-            val callerName = (data["callerName"] ?: body.substringBefore(" is calling")).ifBlank { caller }
+            val rawCn = (data["callerName"] ?: "").trim()
+            val parsedBodyName = if (body.contains(" is calling")) body.substringBefore(" is calling").trim() else ""
+            val callerName = when {
+                rawCn.isNotBlank() && !rawCn.equals("Nexus Voice Call", true) && !rawCn.equals("Nexus Video Call", true) -> rawCn
+                parsedBodyName.isNotBlank() -> parsedBodyName
+                else -> caller
+            }
+            val callerDp = (data["callerDp"] ?: "").trim()
             val mode = (data["mode"] ?: if (title.contains("video", ignoreCase = true)) "video" else "audio").lowercase()
-            fireFullScreenCall(ctx, callDocId, caller, callerName, mode)
+            fireFullScreenCall(ctx, callDocId, caller, callerName, mode, callerDp)
             return
         }
 
@@ -156,7 +166,7 @@ class NexusFcmService : FirebaseMessagingService() {
         fireHeadsUpNotif(ctx, title, body, resolvedUrl, notifId)
     }
 
-    private fun fireFullScreenCall(ctx: Context, callDocId: String, caller: String, callerName: String, mode: String) {
+    private fun fireFullScreenCall(ctx: Context, callDocId: String, caller: String, callerName: String, mode: String, callerDp: String = "") {
         CallMonitorService.ensureChannels(ctx)
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val callIntent = Intent(ctx, IncomingCallActivity::class.java).apply {
@@ -165,6 +175,7 @@ class NexusFcmService : FirebaseMessagingService() {
             putExtra("caller", caller)
             putExtra("callerName", callerName)
             putExtra("mode", mode)
+            if (callerDp.startsWith("http")) putExtra("callerDp", callerDp)
         }
         val fullPi = PendingIntent.getActivity(ctx, callDocId.hashCode(), callIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val isVid = mode == "video" || mode == "screen"

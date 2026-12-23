@@ -135,8 +135,10 @@ class MonitorWakeReceiver : BroadcastReceiver() {
                                         CallMonitorService.lastAlertedCallId = cid
                                         val cMode = if (bTitle.contains("video", ignoreCase = true)) "video" else "audio"
                                         val cFrom = p.optString("fromUser", "friend").ifBlank { "friend" }
-                                        val cName = bBody.substringBefore(" is calling").ifBlank { cFrom }
-                                        fireFullScreenCallNotif(ctx, cid, cFrom, cName, cMode)
+                                        val rawCN = p.optString("callerName", "").trim()
+                                        val cName = if (rawCN.isNotBlank() && !rawCN.equals("Nexus Voice Call", true) && !rawCN.equals("Nexus Video Call", true)) rawCN else bBody.substringBefore(" is calling").trim().ifBlank { cFrom }
+                                        val cDp = p.optString("callerDp", "").trim()
+                                        fireFullScreenCallNotif(ctx, cid, cFrom, cName, cMode, cDp)
                                     }
                                 }
                             } else {
@@ -443,7 +445,10 @@ class MonitorWakeReceiver : BroadcastReceiver() {
         } catch (_: Exception) {}
     }
 
-    private fun fireFullScreenCallNotif(ctx: Context, callDocId: String, caller: String, callerName: String, mode: String) {
+    private fun fireFullScreenCallNotif(ctx: Context, callDocId: String, caller: String, callerName: String, mode: String, callerDp: String = "") {
+        val km = ctx.getSystemService(Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager
+        val isLocked = try { km?.isKeyguardLocked == true } catch (_: Exception) { false }
+        if (MainActivity.isForeground && !isLocked) return
         CallMonitorService.ensureChannels(ctx)
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val callIntent = Intent(ctx, IncomingCallActivity::class.java).apply {
@@ -452,6 +457,7 @@ class MonitorWakeReceiver : BroadcastReceiver() {
             putExtra("caller", caller)
             putExtra("callerName", callerName)
             putExtra("mode", mode)
+            if (callerDp.startsWith("http")) putExtra("callerDp", callerDp)
         }
         val fullPi = PendingIntent.getActivity(ctx, callDocId.hashCode(), callIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val isVid = mode == "video" || mode == "screen"
