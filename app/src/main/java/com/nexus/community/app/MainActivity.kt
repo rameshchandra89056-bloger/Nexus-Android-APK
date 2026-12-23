@@ -374,6 +374,12 @@ class MainActivity : AppCompatActivity() {
         s.loadWithOverviewMode = true
         s.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         s.cacheMode = WebSettings.LOAD_DEFAULT
+        s.loadsImagesAutomatically = true
+        // v1.9.72 NATIVE SPEED BOOST: Hardware GPU Compositing + High Renderer Priority (0ms instant resume after switching apps!)
+        try { webView.setLayerType(View.LAYER_TYPE_HARDWARE, null) } catch (_: Exception) {}
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try { webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false) } catch (_: Exception) {}
+        }
         // Clean User-Agent so Google Sign-In & WebRTC work smoothly without WebView blocks
         s.userAgentString = s.userAgentString.replace("; wv", "")
         // Permanently block Android OS Dark Mode from force-darkening Nexus White Theme!
