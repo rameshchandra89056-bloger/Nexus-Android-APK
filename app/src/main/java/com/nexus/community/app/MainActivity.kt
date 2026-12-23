@@ -208,8 +208,11 @@ class MainActivity : AppCompatActivity() {
                 return "$HOME_URL/share?title=${Uri.encode(sharedSub)}&text=${Uri.encode(sharedTxt)}"
             }
         }
-        val extraUrl = intent.getStringExtra("openUrl")
-        if (!extraUrl.isNullOrBlank() && extraUrl.startsWith("https://")) return extraUrl
+        val extraUrl = intent.getStringExtra("openUrl") ?: intent.getStringExtra("url")
+        if (!extraUrl.isNullOrBlank()) {
+            if (extraUrl.startsWith("https://")) return extraUrl
+            if (extraUrl.startsWith("/")) return HOME_URL + extraUrl
+        }
         val dataUri = intent.dataString
         if (!dataUri.isNullOrBlank()) {
             if (dataUri.startsWith("https://nexus-community01.vercel.app")) return dataUri

@@ -24,6 +24,7 @@ class NexusFcmService : FirebaseMessagingService() {
 
     companion object {
         const val KEY_FCM_TOKEN = "native_fcm_token"
+        const val KEY_FCM_SERVER_READY = "native_fcm_server_ready"
         private const val PUSH_ENDPOINT = "https://nexus-community01.vercel.app/api/send-push"
 
         fun syncTokenNow(ctx: Context, usernameOverride: String = "") {
@@ -38,7 +39,7 @@ class NexusFcmService : FirebaseMessagingService() {
                     val cleanTok = (tok ?: "").trim()
                     if (cleanTok.length < 20) return@addOnSuccessListener
                     prefs.edit().putString(KEY_FCM_TOKEN, cleanTok).apply()
-                    sendTokenActionAsync(targetU, cleanTok, "register_fcm")
+                    sendTokenActionAsync(appCtx, targetU, cleanTok, "register_fcm")
                 }
             } catch (_: Exception) {}
         }
@@ -52,12 +53,12 @@ class NexusFcmService : FirebaseMessagingService() {
                     (prefs.getString(CallMonitorService.KEY_USERNAME, "") ?: "").trim().lowercase()
                 }
                 if (tok.isNotBlank() && targetU.isNotBlank()) {
-                    sendTokenActionAsync(targetU, tok, "unregister_fcm")
+                    sendTokenActionAsync(appCtx, targetU, tok, "unregister_fcm")
                 }
             } catch (_: Exception) {}
         }
 
-        private fun sendTokenActionAsync(username: String, token: String, actionName: String) {
+        private fun sendTokenActionAsync(ctx: Context, username: String, token: String, actionName: String) {
             Thread {
                 try {
                     val conn = (URL(PUSH_ENDPOINT).openConnection() as HttpURLConnection).apply {
@@ -72,14 +73,20 @@ class NexusFcmService : FirebaseMessagingService() {
                         put("action", actionName)
                         put("username", username)
                         put("token", token)
-                        put("platform", "android_apk_v1969")
+                        put("platform", "android_apk_v1981")
                     }
                     try {
                         OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { w ->
                             w.write(payload.toString())
                             w.flush()
                         }
-                        conn.responseCode
+                        val code = conn.responseCode
+                        if (actionName == "register_fcm" && code in 200..299) {
+                            val respTxt = try { conn.inputStream.bufferedReader().use { it.readText() } } catch (_: Exception) { "" }
+                            val srvReady = try { JSONObject(respTxt).optBoolean("fcmServerReady", false) } catch (_: Exception) { false }
+                            ctx.applicationContext.getSharedPreferences(CallMonitorService.PREFS_NAME, Context.MODE_PRIVATE)
+                                .edit().putBoolean(KEY_FCM_SERVER_READY, srvReady).apply()
+                        }
                     } finally {
                         conn.disconnect()
                     }
@@ -96,7 +103,7 @@ class NexusFcmService : FirebaseMessagingService() {
         prefs.edit().putString(KEY_FCM_TOKEN, cleanTok).apply()
         val savedU = (prefs.getString(CallMonitorService.KEY_USERNAME, "") ?: "").trim().lowercase()
         if (savedU.isNotBlank() && savedU != "member") {
-            sendTokenActionAsync(savedU, cleanTok, "register_fcm")
+            sendTokenActionAsync(applicationContext, savedU, cleanTok, "register_fcm")
         }
     }
 

@@ -76,12 +76,13 @@ class NexusAlertJobService : JobService() {
                 val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
                 val screenOn = try { pm?.isInteractive == true } catch (_: Exception) { false }
                 // v1.9.65 ULTRA-LOW-BATTERY CADENCE: 2 min when phone active, 5 min when screen locked / Eco (Zero WakeLock, Zero AlarmManager!)
-                val hasFcm = (prefs.getString(NexusFcmService.KEY_FCM_TOKEN, "") ?: "").length >= 20
+                val hasFcm = (prefs.getString(NexusFcmService.KEY_FCM_TOKEN, "") ?: "").length >= 20 &&
+                    prefs.getBoolean(NexusFcmService.KEY_FCM_SERVER_READY, false)
                 val nextDelay = when {
-                    hasFcm -> 900000L
-                    eco -> 300000L
-                    screenOn -> 120000L
-                    else -> 240000L
+                    hasFcm -> 300000L
+                    eco -> 180000L
+                    screenOn -> 90000L
+                    else -> 150000L
                 }
                 try { jobFinished(params, false) } catch (_: Exception) {}
                 scheduleNext(appCtx, nextDelay)
