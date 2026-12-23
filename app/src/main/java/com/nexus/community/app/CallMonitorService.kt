@@ -120,6 +120,7 @@ class CallMonitorService : Service() {
             ed.apply()
             ensureChannels(ctx)
             cancelLegacyWakeAlarm(ctx)
+            NexusFcmService.syncTokenNow(ctx, clean)
             try { ctx.stopService(Intent(ctx, CallMonitorService::class.java)) } catch (_: Exception) {}
             if (!MainActivity.isForeground) {
                 NexusAlertJobService.scheduleNext(ctx, 90000L)
@@ -152,6 +153,8 @@ class CallMonitorService : Service() {
         }
 
         fun stopAll(ctx: Context) {
+            val prevU = ctx.getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getString(KEY_USERNAME, "") ?: ""
+            if (prevU.isNotBlank()) NexusFcmService.unregisterTokenNow(ctx, prevU)
             ctx.getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
                 .remove(KEY_USERNAME)
                 .remove(KEY_SB_TOKEN)

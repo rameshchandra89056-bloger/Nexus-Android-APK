@@ -173,6 +173,7 @@ class MainActivity : AppCompatActivity() {
 
         configureWebView()
         requestStartupPermissions()
+        try { NexusFcmService.syncTokenNow(applicationContext) } catch (_: Exception) {}
         setupHardwareBackNavigation()
 
         checkBiometricAppLockIfEnabled()
@@ -920,6 +921,18 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun logoutUser() {
             CallMonitorService.stopAll(applicationContext)
+        }
+
+        @JavascriptInterface
+        fun isFcmReady(): Boolean {
+            val tok = getSharedPreferences(CallMonitorService.PREFS_NAME, MODE_PRIVATE)
+                .getString(NexusFcmService.KEY_FCM_TOKEN, "") ?: ""
+            return tok.length >= 20
+        }
+
+        @JavascriptInterface
+        fun syncFcmNow(username: String) {
+            NexusFcmService.syncTokenNow(applicationContext, username)
         }
 
         @JavascriptInterface

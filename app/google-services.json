@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "685136574793",
+    "project_id": "nexus-community-bf99c",
+    "storage_bucket": "nexus-community-bf99c.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:685136574793:android:a5f4e927dea25222b0c298",
+        "android_client_info": {
+          "package_name": "com.nexus.community.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "685136574793-433cgi26krqj2bjr7put019fvtf8r89v.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAqihmfwEmYOpP9DCQuTtaj5Za8q8eu_fE"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "685136574793-433cgi26krqj2bjr7put019fvtf8r89v.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
