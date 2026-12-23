@@ -936,6 +936,16 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun openExternalUrl(url: String) {
+            val clean = url.trim()
+            if (clean.startsWith("https://") || clean.startsWith("http://")) {
+                runOnUiThread {
+                    try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(clean))) } catch (_: Exception) {}
+                }
+            }
+        }
+
+        @JavascriptInterface
         fun showNotification(title: String, body: String) {
             showNotificationWithUrl(title, body, "/")
         }
