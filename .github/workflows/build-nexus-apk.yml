@@ -1,4 +1,4 @@
-name: Build Official Nexus Android APK (v1.9.84)
+name: Build Official Nexus Android APK (v1.9.85)
 
 on:
   workflow_dispatch:
@@ -39,50 +39,56 @@ jobs:
           NEXUS_KEY_PASS: ${{ secrets.NEXUS_KEY_PASS }}
         run: |
           if [ -n "$NEXUS_KEYSTORE_B64" ]; then
-            echo "$NEXUS_KEYSTORE_B64" | base64 -d > app/nexus-release.jks
+            echo "$NEXUS_KEYSTORE_B64" | tr -d '\r\n ' | base64 -d > app/nexus-release.jks
+            echo "✅ PERMANENT RELEASE KEYSTORE ACTIVE (Seamless updates enabled!)"
           elif [ ! -f app/nexus-release.jks ]; then
+            echo "⚠️ NEXUS_KEYSTORE_B64 secret not set — using temporary fallback keystore"
             keytool -genkeypair -v \
               -keystore app/nexus-release.jks \
               -alias "${NEXUS_KEY_ALIAS:-nexuskey}" \
               -keyalg RSA -keysize 2048 -validity 10000 \
               -storepass "${NEXUS_KS_PASS:-NexusOfficial2026}" \
               -keypass "${NEXUS_KEY_PASS:-NexusOfficial2026}" \
-              -dname "CN=Nexus Official, OU=Student Community, O=Nexus, L=Mahoba, S=UP, C=IN"
+              -dname "CN=Nexus Official, OU=Community, O=Nexus, C=IN"
           fi
           keytool -list -v -keystore app/nexus-release.jks -alias "${NEXUS_KEY_ALIAS:-nexuskey}" -storepass "${NEXUS_KS_PASS:-NexusOfficial2026}" | grep "SHA256:" || true
 
       - name: Compile & Sign Official Release APK
+        env:
+          NEXUS_KEY_ALIAS: ${{ secrets.NEXUS_KEY_ALIAS }}
+          NEXUS_KS_PASS: ${{ secrets.NEXUS_KS_PASS }}
+          NEXUS_KEY_PASS: ${{ secrets.NEXUS_KEY_PASS }}
         run: gradle assembleRelease --no-daemon --stacktrace
 
       - name: Rename Final APK
         run: |
-          cp app/build/outputs/apk/release/app-release.apk Nexus-Official-v1.9.84.apk
+          cp app/build/outputs/apk/release/app-release.apk Nexus-Official-v1.9.85.apk
           cp app/build/outputs/apk/release/app-release.apk Nexus-Official-Latest.apk
-          ls -lh Nexus-Official-v1.9.84.apk Nexus-Official-Latest.apk
+          ls -lh Nexus-Official-v1.9.85.apk Nexus-Official-Latest.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Nexus-Official-v1.9.84-APK
-          path: Nexus-Official-v1.9.84.apk
+          name: Nexus-Official-v1.9.85-APK
+          path: Nexus-Official-v1.9.85.apk
           overwrite: true
           retention-days: 30
 
-      - name: Publish Direct Download Release (v1.9.84)
+      - name: Publish Direct Download Release (v1.9.85)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.9.84
-          name: Nexus Official Android APK (v1.9.84)
+          tag_name: v1.9.85
+          name: Nexus Official Android APK (v1.9.85)
           make_latest: true
           overwrite_files: true
           fail_on_unmatched_files: false
           body: |
-            Official Nexus Community Native Android APK (v1.9.84 — Final Gold Master):
+            Official Nexus Community Native Android APK (v1.9.85 — Final Gold Master):
             - ZERO 'Nexus Eco Sync' & ZERO 'Active apps' Battery Warning (FOREGROUND_SERVICE completely removed!)
             - SWIPE-FROM-RECENTS PROOF NOTIFICATIONS via Android JobScheduler (NexusAlertJobService + Supabase 4-Stream Sync, 0 Firestore reads!)
             - ULTRA-ECO 2-DOC BEACON MODE + ADAPTIVE BACKGROUND CADENCE (97.8% Firebase & Supabase Quota Saver)
             - INSTANT REAL-TIME PRESENCE SYNC (onResume / onPause WebSocket Hooks -> App & Web 100% Match!)
             - 1-TAP GMAIL OTP AUTO-FILL, Gboard Direct Stickers, Full-Screen Calls & 1-Step Hardware Back Navigation
           files: |
-            Nexus-Official-v1.9.84.apk
+            Nexus-Official-v1.9.85.apk
             Nexus-Official-Latest.apk
