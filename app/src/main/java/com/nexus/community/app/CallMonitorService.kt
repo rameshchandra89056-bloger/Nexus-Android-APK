@@ -54,6 +54,36 @@ class CallMonitorService : Service() {
         @Volatile var lastAlertedCallId: String = ""
         @Volatile var sbQuotaPausedUntilMs: Long = 0L
         @Volatile private var cachedLargeIcon: Bitmap? = null
+        private val notifDedupeMap = java.util.concurrent.ConcurrentHashMap<String, Long>()
+        private const val KEY_LAST_DEDUPE_SIG = "nx_last_notif_dedupe_sig"
+        private const val KEY_LAST_DEDUPE_TS = "nx_last_notif_dedupe_ts"
+
+        fun shouldSuppressDuplicateNotif(ctx: Context, type: String, fromOrTitle: String, body: String, windowMs: Long = 25000L): Boolean {
+            return try {
+                val cleanBody = body.lowercase().replace(Regex("\\s+"), " ").trim().take(55)
+                val cleanFrom = fromOrTitle.lowercase().replace(Regex("[^a-z0-9_.-]"), "").take(32)
+                val sig = "${type.lowercase().trim()}|$cleanFrom|$cleanBody"
+                val now = System.currentTimeMillis()
+                val prevMem = notifDedupeMap[sig] ?: 0L
+                if (prevMem > 0L && (now - prevMem) in 0L..windowMs) return true
+                val prefs = ctx.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                val prevSig = prefs.getString(KEY_LAST_DEDUPE_SIG, "") ?: ""
+                val prevTs = prefs.getLong(KEY_LAST_DEDUPE_TS, 0L)
+                if (prevSig == sig && (now - prevTs) in 0L..windowMs) {
+                    notifDedupeMap[sig] = prevTs
+                    return true
+                }
+                notifDedupeMap[sig] = now
+                if (notifDedupeMap.size > 80) {
+                    val cutoff = now - (windowMs * 2)
+                    notifDedupeMap.entries.removeIf { it.value < cutoff }
+                }
+                prefs.edit().putString(KEY_LAST_DEDUPE_SIG, sig).putLong(KEY_LAST_DEDUPE_TS, now).apply()
+                false
+            } catch (_: Exception) {
+                false
+            }
+        }
 
         fun getNexusLargeIcon(ctx: Context): Bitmap? {
             cachedLargeIcon?.let { if (!it.isRecycled) return it }

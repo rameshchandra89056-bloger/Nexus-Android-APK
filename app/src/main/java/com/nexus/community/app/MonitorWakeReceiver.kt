@@ -142,7 +142,7 @@ class MonitorWakeReceiver : BroadcastReceiver() {
                                     }
                                 }
                             } else {
-                                if (bType == "dm") prefs.edit().putLong(CallMonitorService.KEY_LAST_DM_TS, maxOf(prefs.getLong(CallMonitorService.KEY_LAST_DM_TS, 0L), ts)).apply()
+                                if (bType == "dm") prefs.edit().putLong(CallMonitorService.KEY_LAST_DM_TS, maxOf(prefs.getLong(CallMonitorService.KEY_LAST_DM_TS, 0L), ts + 3000L)).apply()
                                 else if (bType == "group" || bType == "mention") prefs.edit().putLong(CallMonitorService.KEY_LAST_GRP_TS, maxOf(prefs.getLong(CallMonitorService.KEY_LAST_GRP_TS, 0L), ts)).apply()
                                 fireLockScreenNotif(ctx, bTitle, bBody, resolved, CallMonitorService.NOTIF_DM_ID + ((bTitle + bType).hashCode() and 0xFF))
                             }
@@ -480,6 +480,7 @@ class MonitorWakeReceiver : BroadcastReceiver() {
     }
 
     private fun fireLockScreenNotif(ctx: Context, title: String, body: String, openUrl: String, notifId: Int) {
+        if (CallMonitorService.shouldSuppressDuplicateNotif(ctx, "bg", title, body)) return
         CallMonitorService.ensureChannels(ctx)
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val openIntent = Intent(ctx, MainActivity::class.java).apply {

@@ -72,6 +72,34 @@ class MainActivity : AppCompatActivity() {
 
         @Volatile
         var activeGroupRoom: String = ""
+
+        @Volatile
+        private var activeRef: java.lang.ref.WeakReference<MainActivity>? = null
+
+        fun deliverInstantFcmToWeb(type: String, fromUser: String, roomId: String, title: String, body: String, url: String): Boolean {
+            val act = activeRef?.get() ?: return false
+            if (act.isFinishing || act.isDestroyed) return false
+            return try {
+                val payload = JSONObject().apply {
+                    put("type", type)
+                    put("fromUser", fromUser)
+                    put("roomId", roomId)
+                    put("title", title)
+                    put("body", body)
+                    put("url", url)
+                }.toString()
+                act.runOnUiThread {
+                    try {
+                        if (act::webView.isInitialized) {
+                            act.webView.evaluateJavascript("window.__nxOnNativeFcmForeground && window.__nxOnNativeFcmForeground($payload);", null)
+                        }
+                    } catch (_: Exception) {}
+                }
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
     }
 
     private lateinit var webView: NexusRichWebView
@@ -319,6 +347,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         isForeground = true
+        activeRef = java.lang.ref.WeakReference(this)
         webView.removeCallbacks(bgTimerPauseRunnable)
         webView.resumeTimers()
         webView.onResume()
@@ -969,12 +998,9 @@ class MainActivity : AppCompatActivity() {
             try {
                 val decoyOn = getSharedPreferences(CallMonitorService.PREFS_NAME, MODE_PRIVATE).getBoolean("decoy_mode_active", false)
                 if (decoyOn) return
-                // v1.8.5 Smart Same-Chat Suppression: Never fire OS banner if user is actively inside this exact DM/Group!
-                if (isForeground) {
-                    val pLow = targetPath.lowercase()
-                    if (activeDmPartner.isNotBlank() && pLow.contains("/dm/$activeDmPartner")) return
-                    if (activeGroupRoom.isNotBlank() && pLow.contains("/chat/$activeGroupRoom")) return
-                }
+                // v1.9.87 ZERO DUPLICATE: When app is open in foreground, in-app floating banner handles alerts cleanly!
+                if (isForeground) return
+                if (CallMonitorService.shouldSuppressDuplicateNotif(applicationContext, "web", title, body)) return
                 CallMonitorService.ensureChannels(applicationContext)
                 val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                 val resolvedUrl = if (targetPath.startsWith("https://")) targetPath else (HOME_URL + if (targetPath.startsWith("/")) targetPath else "/$targetPath")
@@ -1006,7 +1032,7 @@ class MainActivity : AppCompatActivity() {
                     runOnUiThread { try { runtimePermsLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS)) } catch (_: Exception) {} }
                     return
                 }
-                val uniqId = CallMonitorService.NOTIF_DM_ID + ((System.currentTimeMillis() and 0x3FF).toInt())
+                val uniqId = CallMonitorService.NOTIF_DM_ID + (((title + targetPath.substringBefore("?")).hashCode() and 0x1FF))
                 nm.notify(uniqId, notif)
             } catch (_: Exception) {}
         }
@@ -1218,6 +1244,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         isForeground = false
+        if (activeRef?.get() === this) activeRef = null
         try { applyCallAudioMode(false, false) } catch (_: Exception) {}
         try { CallMonitorService.onAppBackgrounded(applicationContext) } catch (_: Exception) {}
         try {

@@ -12,8 +12,8 @@ android {
         applicationId = "com.nexus.community.app"
         minSdk = 24
         targetSdk = 34
-        versionCode = 126
-        versionName = "1.9.86"
+        versionCode = 127
+        versionName = "1.9.87"
     }
 
     signingConfigs {

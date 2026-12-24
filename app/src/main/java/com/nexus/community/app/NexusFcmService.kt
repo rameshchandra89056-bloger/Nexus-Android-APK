@@ -132,11 +132,12 @@ class NexusFcmService : FirebaseMessagingService() {
         val roomId = (data["roomId"] ?: "").lowercase().trim()
         val nowTs = System.currentTimeMillis()
 
-        // Advance JobScheduler high-watermarks so backup poll never duplicates this instant FCM alert!
+        // v1.9.87 Clock-skew safe watermark (+3s buffer) so JobScheduler backup poll NEVER duplicates this instant FCM alert!
+        val safeMarkTs = nowTs + 3000L
         try {
-            val ed = prefs.edit().putLong(CallMonitorService.KEY_LAST_BEACON_TS, nowTs)
-            if (type == "dm") ed.putLong(CallMonitorService.KEY_LAST_DM_TS, nowTs)
-            else if (type == "group" || type == "mention") ed.putLong(CallMonitorService.KEY_LAST_GRP_TS, nowTs)
+            val ed = prefs.edit().putLong(CallMonitorService.KEY_LAST_BEACON_TS, maxOf(prefs.getLong(CallMonitorService.KEY_LAST_BEACON_TS, 0L), safeMarkTs))
+            if (type == "dm") ed.putLong(CallMonitorService.KEY_LAST_DM_TS, maxOf(prefs.getLong(CallMonitorService.KEY_LAST_DM_TS, 0L), safeMarkTs))
+            else if (type == "group" || type == "mention") ed.putLong(CallMonitorService.KEY_LAST_GRP_TS, maxOf(prefs.getLong(CallMonitorService.KEY_LAST_GRP_TS, 0L), safeMarkTs))
             ed.apply()
         } catch (_: Exception) {}
 
@@ -163,15 +164,22 @@ class NexusFcmService : FirebaseMessagingService() {
             return
         }
 
-        // Smart Same-Chat Suppression: Never pop status-bar banner if user is actively inside that exact DM/Group!
-        if (MainActivity.isForeground) {
+        val kmMsg = ctx.getSystemService(Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager
+        val isScreenLocked = try { kmMsg?.isKeyguardLocked == true } catch (_: Exception) { false }
+
+        // v1.9.87 INSTANT FOREGROUND BRIDGE + ZERO DOUBLE BANNER:
+        // When user is actively inside Nexus (screen unlocked), forward directly to open WebView in <0.2s (no duplicate OS shade banner!)
+        if (MainActivity.isForeground && !isScreenLocked) {
             val uLow = rawUrl.lowercase()
             if (MainActivity.activeDmPartner.isNotBlank() && (fromUser == MainActivity.activeDmPartner || uLow.contains("/dm/${MainActivity.activeDmPartner}"))) return
             if (MainActivity.activeGroupRoom.isNotBlank() && ((roomId.isNotBlank() && roomId == MainActivity.activeGroupRoom) || uLow.contains("/chat/${MainActivity.activeGroupRoom}"))) return
+            if (MainActivity.deliverInstantFcmToWeb(type, fromUser, roomId, title, body, rawUrl)) return
         }
 
+        if (CallMonitorService.shouldSuppressDuplicateNotif(ctx, type, fromUser.ifBlank { title }, body)) return
+
         val resolvedUrl = if (rawUrl.startsWith("https://")) rawUrl else (MainActivity.HOME_URL + if (rawUrl.startsWith("/")) rawUrl else "/$rawUrl")
-        val notifId = CallMonitorService.NOTIF_DM_ID + (((fromUser + roomId + title + type).hashCode() and 0x1FF))
+        val notifId = CallMonitorService.NOTIF_DM_ID + (((fromUser + roomId + type).hashCode() and 0x1FF))
         val senderDp = (data["senderDp"] ?: data["callerDp"] ?: "").trim()
         fireHeadsUpNotif(ctx, title, body, resolvedUrl, notifId, type, fromUser, senderDp)
     }
@@ -207,12 +215,23 @@ class NexusFcmService : FirebaseMessagingService() {
         try { ctx.startActivity(callIntent) } catch (_: Exception) {}
     }
 
+    private val avatarBmpCache = java.util.concurrent.ConcurrentHashMap<String, Bitmap>()
+
+    private fun optimizeAvatarThumbUrl(urlStr: String): String {
+        if (urlStr.contains("res.cloudinary.com/") && urlStr.contains("/image/upload/") && !urlStr.contains("/w_96")) {
+            return urlStr.replace("/image/upload/", "/image/upload/w_96,h_96,c_fill,g_face,q_auto:low,f_jpg/")
+        }
+        return urlStr
+    }
+
     private fun fetchCircularAvatar(urlStr: String): Bitmap? {
         if (!urlStr.startsWith("http")) return null
+        val fastUrl = optimizeAvatarThumbUrl(urlStr)
+        avatarBmpCache[fastUrl]?.let { if (!it.isRecycled) return it }
         return try {
-            val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 2500
-                readTimeout = 2500
+            val conn = (URL(fastUrl).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 1100
+                readTimeout = 1100
                 instanceFollowRedirects = true
             }
             try {
@@ -231,6 +250,8 @@ class NexusFcmService : FirebaseMessagingService() {
                 c.drawCircle(r, r, r, p)
                 p.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
                 c.drawBitmap(scaled, Rect(0, 0, sz, sz), Rect(0, 0, sz, sz), p)
+                if (avatarBmpCache.size > 40) avatarBmpCache.clear()
+                avatarBmpCache[fastUrl] = out
                 out
             } finally {
                 conn.disconnect()
