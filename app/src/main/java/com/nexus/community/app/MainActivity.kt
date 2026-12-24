@@ -459,6 +459,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 val inAppHosts = listOf(
                     "nexus-community01.vercel.app",
+                    "nexus-community01.pages.dev",
                     "challengers-live.github.io",
                     "supabase.co",
                     "firebaseapp.com",
@@ -886,7 +887,7 @@ class MainActivity : AppCompatActivity() {
         fun isNativeApp(): Boolean = true
 
         @JavascriptInterface
-        fun getAppVersion(): String = "1.9.63"
+        fun getAppVersion(): String = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "1.9.89" } catch (_: Exception) { "1.9.89" }
 
         @JavascriptInterface
         fun areNotificationsEnabled(): Boolean {
