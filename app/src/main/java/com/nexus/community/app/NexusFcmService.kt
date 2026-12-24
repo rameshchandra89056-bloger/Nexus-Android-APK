@@ -73,7 +73,7 @@ class NexusFcmService : FirebaseMessagingService() {
                     put("action", actionName)
                     put("username", username)
                     put("token", token)
-                    put("platform", "android_apk_v1988")
+                    put("platform", "android_apk_v1989")
                 }.toString()
                 for (attempt in 1..2) {
                     var ok = false
@@ -206,20 +206,30 @@ class NexusFcmService : FirebaseMessagingService() {
             if (callerDp.startsWith("http")) putExtra("callerDp", callerDp)
         }
         val fullPi = PendingIntent.getActivity(ctx, callDocId.hashCode(), callIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val acceptIntent = Intent(ctx, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra("openUrl", "${MainActivity.HOME_URL}/?nx_call_accept=${java.net.URLEncoder.encode(callDocId, "UTF-8")}")
+        }
+        val acceptPi = PendingIntent.getActivity(ctx, (callDocId + "_acc").hashCode(), acceptIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val isVid = mode == "video" || mode == "screen"
         val notif = NotificationCompat.Builder(ctx, CallMonitorService.CHANNEL_CALL)
             .setSmallIcon(R.drawable.ic_stat_nexus)
             .setLargeIcon(fetchCircularAvatar(callerDp) ?: CallMonitorService.getNexusLargeIcon(ctx))
             .setColor(Color.parseColor("#10B981"))
             .setContentTitle(if (isVid) "Nexus Video Call" else "Nexus Voice Call")
-            .setContentText("$callerName (@$caller) is calling you...")
+            .setContentText("$callerName is calling you...")
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setGroup("nexus_calls_dedicated_v2")
+            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_ALL)
+            .setTimeoutAfter(45000L)
             .setOngoing(true)
             .setAutoCancel(true)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setFullScreenIntent(fullPi, true)
             .setContentIntent(fullPi)
+            .addAction(0, "Answer", acceptPi)
+            .addAction(0, "Open", fullPi)
             .build()
         nm.notify(CallMonitorService.NOTIF_CALL_ID, notif)
         try { ctx.startActivity(callIntent) } catch (_: Exception) {}

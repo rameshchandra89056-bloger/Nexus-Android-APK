@@ -28,7 +28,7 @@ class CallMonitorService : Service() {
 
     companion object {
         const val CHANNEL_BG = "nexus_bg_service"
-        const val CHANNEL_CALL = "nexus_incoming_call_v140"
+        const val CHANNEL_CALL = "nexus_incoming_call_v1989"
         const val CHANNEL_DM = "nexus_dm_alerts_v1928"
         const val ACTION_DOZE_HEARTBEAT = "com.nexus.community.app.ACTION_DOZE_HEARTBEAT"
         const val ACTION_RESTART_MONITOR = "com.nexus.community.app.ACTION_RESTART_MONITOR"
@@ -232,10 +232,20 @@ class CallMonitorService : Service() {
                 }
                 nm.createNotificationChannel(dmCh)
 
+                try { nm.deleteNotificationChannel("nexus_incoming_call_v140") } catch (_: Exception) {}
                 val callCh = NotificationChannel(CHANNEL_CALL, "Nexus Incoming Calls", NotificationManager.IMPORTANCE_HIGH).apply {
                     lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                     enableVibration(true)
-                    vibrationPattern = longArrayOf(0, 450, 200, 450, 200, 450)
+                    vibrationPattern = longArrayOf(0, 500, 250, 500, 250, 500)
+                    enableLights(true)
+                    lightColor = Color.parseColor("#10B981")
+                    setBypassDnd(true)
+                    val ringUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                    val ringAttrs = AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                    setSound(ringUri, ringAttrs)
                 }
                 nm.createNotificationChannel(callCh)
             }

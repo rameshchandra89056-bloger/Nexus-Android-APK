@@ -545,6 +545,15 @@ class MainActivity : AppCompatActivity() {
         }
 
         webView.webChromeClient = object : WebChromeClient() {
+            override fun getDefaultVideoPoster(): android.graphics.Bitmap {
+                return try {
+                    android.graphics.Bitmap.createBitmap(2, 2, android.graphics.Bitmap.Config.ARGB_8888).apply {
+                        eraseColor(Color.parseColor("#020617"))
+                    }
+                } catch (_: Exception) {
+                    super.getDefaultVideoPoster() ?: android.graphics.Bitmap.createBitmap(1, 1, android.graphics.Bitmap.Config.ARGB_8888)
+                }
+            }
             override fun onCreateWindow(
                 view: WebView?,
                 isDialog: Boolean,
