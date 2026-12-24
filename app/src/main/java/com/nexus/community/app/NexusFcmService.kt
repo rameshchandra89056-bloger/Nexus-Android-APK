@@ -4,8 +4,17 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.Rect
+import android.os.Build
 import androidx.core.app.NotificationCompat
+import androidx.core.app.RemoteInput
 import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
@@ -163,7 +172,8 @@ class NexusFcmService : FirebaseMessagingService() {
 
         val resolvedUrl = if (rawUrl.startsWith("https://")) rawUrl else (MainActivity.HOME_URL + if (rawUrl.startsWith("/")) rawUrl else "/$rawUrl")
         val notifId = CallMonitorService.NOTIF_DM_ID + (((fromUser + roomId + title + type).hashCode() and 0x1FF))
-        fireHeadsUpNotif(ctx, title, body, resolvedUrl, notifId)
+        val senderDp = (data["senderDp"] ?: data["callerDp"] ?: "").trim()
+        fireHeadsUpNotif(ctx, title, body, resolvedUrl, notifId, type, fromUser, senderDp)
     }
 
     private fun fireFullScreenCall(ctx: Context, callDocId: String, caller: String, callerName: String, mode: String, callerDp: String = "") {
@@ -181,7 +191,7 @@ class NexusFcmService : FirebaseMessagingService() {
         val isVid = mode == "video" || mode == "screen"
         val notif = NotificationCompat.Builder(ctx, CallMonitorService.CHANNEL_CALL)
             .setSmallIcon(R.drawable.ic_stat_nexus)
-            .setLargeIcon(CallMonitorService.getNexusLargeIcon(ctx))
+            .setLargeIcon(fetchCircularAvatar(callerDp) ?: CallMonitorService.getNexusLargeIcon(ctx))
             .setColor(Color.parseColor("#10B981"))
             .setContentTitle(if (isVid) "Nexus Video Call" else "Nexus Voice Call")
             .setContentText("$callerName (@$caller) is calling you...")
@@ -197,7 +207,49 @@ class NexusFcmService : FirebaseMessagingService() {
         try { ctx.startActivity(callIntent) } catch (_: Exception) {}
     }
 
-    private fun fireHeadsUpNotif(ctx: Context, title: String, body: String, openUrl: String, notifId: Int) {
+    private fun fetchCircularAvatar(urlStr: String): Bitmap? {
+        if (!urlStr.startsWith("http")) return null
+        return try {
+            val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 2500
+                readTimeout = 2500
+                instanceFollowRedirects = true
+            }
+            try {
+                if (conn.responseCode !in 200..299) return null
+                val raw = BitmapFactory.decodeStream(conn.inputStream) ?: return null
+                val minSide = minOf(raw.width, raw.height)
+                val sz = minSide.coerceAtMost(192)
+                val xOff = (raw.width - minSide) / 2
+                val yOff = (raw.height - minSide) / 2
+                val sq = Bitmap.createBitmap(raw, xOff, yOff, minSide, minSide)
+                val scaled = if (sq.width != sz) Bitmap.createScaledBitmap(sq, sz, sz, true) else sq
+                val out = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
+                val c = Canvas(out)
+                val p = Paint(Paint.ANTI_ALIAS_FLAG)
+                val r = sz / 2f
+                c.drawCircle(r, r, r, p)
+                p.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
+                c.drawBitmap(scaled, Rect(0, 0, sz, sz), Rect(0, 0, sz, sz), p)
+                out
+            } finally {
+                conn.disconnect()
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun fireHeadsUpNotif(
+        ctx: Context,
+        title: String,
+        body: String,
+        openUrl: String,
+        notifId: Int,
+        type: String = "dm",
+        fromUser: String = "",
+        senderDp: String = ""
+    ) {
         CallMonitorService.ensureChannels(ctx)
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val openIntent = Intent(ctx, MainActivity::class.java).apply {
@@ -205,9 +257,10 @@ class NexusFcmService : FirebaseMessagingService() {
             putExtra("openUrl", openUrl)
         }
         val pi = PendingIntent.getActivity(ctx, notifId, openIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val notif = NotificationCompat.Builder(ctx, CallMonitorService.CHANNEL_DM)
+        val largeIco = fetchCircularAvatar(senderDp) ?: CallMonitorService.getNexusLargeIcon(ctx)
+        val builder = NotificationCompat.Builder(ctx, CallMonitorService.CHANNEL_DM)
             .setSmallIcon(R.drawable.ic_stat_nexus)
-            .setLargeIcon(CallMonitorService.getNexusLargeIcon(ctx))
+            .setLargeIcon(largeIco)
             .setColor(Color.parseColor("#10B981"))
             .setContentTitle(title)
             .setContentText(body.take(120))
@@ -218,7 +271,31 @@ class NexusFcmService : FirebaseMessagingService() {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
             .setContentIntent(pi)
-            .build()
-        nm.notify(notifId, notif)
+
+        if ((type == "dm" || type == "mention") && fromUser.isNotBlank() && fromUser != "nexus_official" && openUrl.contains("/dm/")) {
+            try {
+                val remoteInput = RemoteInput.Builder(NotificationReplyReceiver.KEY_TEXT_REPLY)
+                    .setLabel("Reply to @$fromUser...")
+                    .build()
+                val replyIntent = Intent(ctx, NotificationReplyReceiver::class.java).apply {
+                    action = NotificationReplyReceiver.ACTION_INLINE_REPLY
+                    putExtra(NotificationReplyReceiver.EXTRA_PARTNER, fromUser)
+                    putExtra(NotificationReplyReceiver.EXTRA_NOTIF_ID, notifId)
+                }
+                val replyFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
+                } else {
+                    PendingIntent.FLAG_UPDATE_CURRENT
+                }
+                val replyPi = PendingIntent.getBroadcast(ctx, notifId + 5000, replyIntent, replyFlags)
+                val replyAction = NotificationCompat.Action.Builder(R.drawable.ic_stat_nexus, "Reply", replyPi)
+                    .addRemoteInput(remoteInput)
+                    .setAllowGeneratedReplies(true)
+                    .build()
+                builder.addAction(replyAction)
+            } catch (_: Exception) {}
+        }
+
+        nm.notify(notifId, builder.build())
     }
 }

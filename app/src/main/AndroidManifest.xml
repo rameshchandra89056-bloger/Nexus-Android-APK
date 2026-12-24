@@ -106,6 +106,15 @@
         </receiver>
 
         <receiver
+            android:name=".NotificationReplyReceiver"
+            android:enabled="true"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.nexus.community.app.ACTION_INLINE_REPLY" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
             android:name=".MonitorWakeReceiver"
             android:enabled="true"
             android:exported="false">
