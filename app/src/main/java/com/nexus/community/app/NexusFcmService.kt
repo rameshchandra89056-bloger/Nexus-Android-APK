@@ -69,37 +69,47 @@ class NexusFcmService : FirebaseMessagingService() {
 
         private fun sendTokenActionAsync(ctx: Context, username: String, token: String, actionName: String) {
             Thread {
-                try {
-                    val conn = (URL(PUSH_ENDPOINT).openConnection() as HttpURLConnection).apply {
-                        requestMethod = "POST"
-                        doOutput = true
-                        connectTimeout = 7000
-                        readTimeout = 7000
-                        setRequestProperty("Content-Type", "application/json")
-                        setRequestProperty("Origin", MainActivity.HOME_URL)
-                    }
-                    val payload = JSONObject().apply {
-                        put("action", actionName)
-                        put("username", username)
-                        put("token", token)
-                        put("platform", "android_apk_v1981")
-                    }
+                val payloadStr = JSONObject().apply {
+                    put("action", actionName)
+                    put("username", username)
+                    put("token", token)
+                    put("platform", "android_apk_v1988")
+                }.toString()
+                for (attempt in 1..2) {
+                    var ok = false
                     try {
-                        OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { w ->
-                            w.write(payload.toString())
-                            w.flush()
+                        val conn = (URL(PUSH_ENDPOINT).openConnection() as HttpURLConnection).apply {
+                            requestMethod = "POST"
+                            doOutput = true
+                            connectTimeout = 8000
+                            readTimeout = 8000
+                            setRequestProperty("Content-Type", "application/json")
+                            setRequestProperty("Origin", MainActivity.HOME_URL)
                         }
-                        val code = conn.responseCode
-                        if (actionName == "register_fcm" && code in 200..299) {
-                            val respTxt = try { conn.inputStream.bufferedReader().use { it.readText() } } catch (_: Exception) { "" }
-                            val srvReady = try { JSONObject(respTxt).optBoolean("fcmServerReady", false) } catch (_: Exception) { false }
-                            ctx.applicationContext.getSharedPreferences(CallMonitorService.PREFS_NAME, Context.MODE_PRIVATE)
-                                .edit().putBoolean(KEY_FCM_SERVER_READY, srvReady).apply()
+                        try {
+                            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { w ->
+                                w.write(payloadStr)
+                                w.flush()
+                            }
+                            val code = conn.responseCode
+                            if (code in 200..299) {
+                                ok = true
+                                if (actionName == "register_fcm") {
+                                    val respTxt = try { conn.inputStream.bufferedReader().use { it.readText() } } catch (_: Exception) { "" }
+                                    val srvReady = try { JSONObject(respTxt).optBoolean("fcmServerReady", false) } catch (_: Exception) { false }
+                                    ctx.applicationContext.getSharedPreferences(CallMonitorService.PREFS_NAME, Context.MODE_PRIVATE)
+                                        .edit().putBoolean(KEY_FCM_SERVER_READY, srvReady).apply()
+                                }
+                            }
+                        } finally {
+                            conn.disconnect()
                         }
-                    } finally {
-                        conn.disconnect()
+                    } catch (_: Exception) {}
+                    if (ok) break
+                    if (attempt == 1) {
+                        try { Thread.sleep(3500L) } catch (_: Exception) {}
                     }
-                } catch (_: Exception) {}
+                }
             }.start()
         }
     }

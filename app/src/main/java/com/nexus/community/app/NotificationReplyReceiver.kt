@@ -82,57 +82,69 @@ class NotificationReplyReceiver : BroadcastReceiver() {
                     put("created_at", nowTs)
                 }.toString()
 
-                val authBearer = if (sbToken.length >= 20) sbToken else CallMonitorService.SB_PUB_KEY
+                val bearers = if (sbToken.length >= 20) arrayOf(sbToken, CallMonitorService.SB_PUB_KEY) else arrayOf(CallMonitorService.SB_PUB_KEY)
                 for (base in arrayOf(CallMonitorService.SB_DIRECT_BASE, CallMonitorService.SB_PROXY_BASE)) {
                     if (sentOk) break
-                    try {
-                        val c = (URL("$base/nexus_dms?on_conflict=id").openConnection() as HttpURLConnection).apply {
-                            requestMethod = "POST"
-                            doOutput = true
-                            connectTimeout = 6000
-                            readTimeout = 7000
-                            setRequestProperty("apikey", CallMonitorService.SB_PUB_KEY)
-                            setRequestProperty("Authorization", "Bearer $authBearer")
-                            setRequestProperty("Content-Type", "application/json")
-                            setRequestProperty("Prefer", "resolution=merge-duplicates,return=minimal")
-                        }
+                    for (bearer in bearers) {
+                        if (sentOk) break
                         try {
-                            OutputStreamWriter(c.outputStream, Charsets.UTF_8).use { w -> w.write(rowBody); w.flush() }
-                            sentOk = c.responseCode in 200..299
-                        } finally {
-                            c.disconnect()
-                        }
-                    } catch (_: Exception) {}
+                            val c = (URL("$base/nexus_dms?on_conflict=id").openConnection() as HttpURLConnection).apply {
+                                requestMethod = "POST"
+                                doOutput = true
+                                connectTimeout = 6000
+                                readTimeout = 7000
+                                setRequestProperty("apikey", CallMonitorService.SB_PUB_KEY)
+                                setRequestProperty("Authorization", "Bearer $bearer")
+                                setRequestProperty("Content-Type", "application/json")
+                                setRequestProperty("Prefer", "resolution=merge-duplicates,return=minimal")
+                            }
+                            try {
+                                OutputStreamWriter(c.outputStream, Charsets.UTF_8).use { w -> w.write(rowBody); w.flush() }
+                                val code = c.responseCode
+                                sentOk = code in 200..299
+                                // Only retry with pub key on 401/403 (expired 1h JWT); skip duplicate network errors on same base
+                                if (!sentOk && code != 401 && code != 403) break
+                            } finally {
+                                c.disconnect()
+                            }
+                        } catch (_: Exception) { break }
+                    }
                 }
 
                 if (sentOk) {
-                    try {
-                        val pConn = (URL(PUSH_ENDPOINT).openConnection() as HttpURLConnection).apply {
-                            requestMethod = "POST"
-                            doOutput = true
-                            connectTimeout = 5000
-                            readTimeout = 5000
-                            setRequestProperty("Content-Type", "application/json")
-                            setRequestProperty("Origin", MainActivity.HOME_URL)
-                            if (sbToken.length >= 20) setRequestProperty("Authorization", "Bearer $sbToken")
-                        }
-                        val pushJson = JSONObject().apply {
-                            put("action", "send")
-                            put("fromUser", myUser)
-                            put("toUser", partner)
-                            put("type", "dm")
-                            put("title", "@$myUser")
-                            put("body", replyText.take(120))
-                            put("url", "/dm/$myUser")
-                            put("tag", "dm_$myUser")
-                        }.toString()
+                    val pushJson = JSONObject().apply {
+                        put("action", "send")
+                        put("fromUser", myUser)
+                        put("toUser", partner)
+                        put("type", "dm")
+                        put("title", "@$myUser")
+                        put("body", replyText.take(120))
+                        put("url", "/dm/$myUser")
+                        put("tag", "dm_$myUser")
+                    }.toString()
+                    var pushSent = false
+                    for (useTok in (if (sbToken.length >= 20) booleanArrayOf(true, false) else booleanArrayOf(false))) {
+                        if (pushSent) break
                         try {
-                            OutputStreamWriter(pConn.outputStream, Charsets.UTF_8).use { w -> w.write(pushJson); w.flush() }
-                            pConn.responseCode
-                        } finally {
-                            pConn.disconnect()
-                        }
-                    } catch (_: Exception) {}
+                            val pConn = (URL(PUSH_ENDPOINT).openConnection() as HttpURLConnection).apply {
+                                requestMethod = "POST"
+                                doOutput = true
+                                connectTimeout = 5000
+                                readTimeout = 5000
+                                setRequestProperty("Content-Type", "application/json")
+                                setRequestProperty("Origin", MainActivity.HOME_URL)
+                                if (useTok) setRequestProperty("Authorization", "Bearer $sbToken")
+                            }
+                            try {
+                                OutputStreamWriter(pConn.outputStream, Charsets.UTF_8).use { w -> w.write(pushJson); w.flush() }
+                                val pCode = pConn.responseCode
+                                pushSent = pCode in 200..299
+                                if (!pushSent && pCode != 401 && pCode != 403) break
+                            } finally {
+                                pConn.disconnect()
+                            }
+                        } catch (_: Exception) { break }
+                    }
                 }
 
                 CallMonitorService.ensureChannels(appCtx)
